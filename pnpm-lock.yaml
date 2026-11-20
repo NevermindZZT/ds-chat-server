@@ -17,12 +17,37 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.12.1
         version: 1.32.2(supports-color@8.1.1)(zod@4.6.6)
+      better-sqlite3:
+        specifier: ^13.2.0
+        version: 13.2.0
+      fastify:
+        specifier: ^5.2.1
+        version: 5.12.8
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
+    devDependencies:
+      '@rspack/cli':
+        specifier: 2.0.2
+        version: 2.0.2(@rspack/core@2.0.2(@swc/helpers@0.5.23))(@rspack/dev-server@2.0.1(@rspack/core@2.0.2(@swc/helpers@0.5.23)))
+      '@rspack/core':
+        specifier: 2.0.2
+        version: 2.0.2(@swc/helpers@0.5.23)
+      '@rspack/dev-server':
+        specifier: 2.0.1
+        version: 2.0.1(@rspack/core@2.0.2(@swc/helpers@0.5.23))
+      '@swc/helpers':
+        specifier: 0.5.23
+        version: 0.5.23
       '@types/katex':
         specifier: ^0.16.5
         version: 0.16.8
       '@types/mdast':
         specifier: ~4.0.3
         version: 4.0.4
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
       '@types/prismjs':
         specifier: ^1.26.1
         version: 1.26.6
@@ -32,18 +57,12 @@ importers:
       '@types/react-dom':
         specifier: ~18.3.0
         version: 18.3.0
-      better-sqlite3:
-        specifier: ^13.2.0
-        version: 13.2.0
       clsx:
         specifier: 2.1.1
         version: 2.1.1
-      fastify:
-        specifier: ^5.2.1
-        version: 5.12.8
-      fflate:
-        specifier: 0.8.3
-        version: 0.8.3
+      concurrently:
+        specifier: ^9.1.2
+        version: 9.2.5
       idb:
         specifier: 8.0.3
         version: 8.0.3
@@ -71,6 +90,12 @@ importers:
       micromark-extension-llm-math:
         specifier: 3.1.0
         version: 3.1.0
+      oxfmt:
+        specifier: 0.48.0
+        version: 0.48.0
+      oxlint:
+        specifier: 1.63.0
+        version: 1.63.0
       prismjs:
         specifier: 1.30.0
         version: 1.30.0
@@ -80,37 +105,12 @@ importers:
       react-dom:
         specifier: 18.3.1
         version: 18.3.1(react@18.3.1)
-      zustand:
-        specifier: 4.4.7
-        version: 4.4.7(@types/react@18.3.31)(react@18.3.1)
-    devDependencies:
-      '@rspack/cli':
-        specifier: 2.0.2
-        version: 2.0.2(@rspack/core@2.0.2(@swc/helpers@0.5.23))(@rspack/dev-server@2.0.1(@rspack/core@2.0.2(@swc/helpers@0.5.23)))
-      '@rspack/core':
-        specifier: 2.0.2
-        version: 2.0.2(@swc/helpers@0.5.23)
-      '@rspack/dev-server':
-        specifier: 2.0.1
-        version: 2.0.1(@rspack/core@2.0.2(@swc/helpers@0.5.23))
-      '@swc/helpers':
-        specifier: 0.5.23
-        version: 0.5.23
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.19.2
-      concurrently:
-        specifier: ^9.1.2
-        version: 9.2.5
-      oxfmt:
-        specifier: 0.48.0
-        version: 0.48.0
-      oxlint:
-        specifier: 1.63.0
-        version: 1.63.0
       typescript:
         specifier: 7.0.2
         version: 7.0.2
+      zustand:
+        specifier: 4.4.7
+        version: 4.4.7(@types/react@18.3.31)(react@18.3.1)
 
   packages/dsh-plugin:
     dependencies:

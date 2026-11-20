@@ -40,6 +40,8 @@ docker compose -f compose.hub.yaml up -d
 
 `CHAT_SERVER_IMAGE_TAG` selects the image tag (default `0.2.4`; use `latest` for the newest release). Set a DeepSeek API Key in **Settings → Data**, or provide `DEEPSEEK_API_KEY` in `.env`. User-entered keys are encrypted at rest. SQLite, uploaded originals, Skills, and the generated encryption secret live in the persistent `chat_data` volume under `/data`.
 
+The runtime image contains the compiled website and the server's production dependencies only; build tools, pnpm, and the DSH plugin workspace are not included. If an allowlisted stdio MCP server needs pnpm or another executable not present in the image, supply a custom derived image with the required tools installed.
+
 The Compose port binds to loopback by default. For public access, terminate TLS at a reverse proxy, set `COOKIE_SECURE=true` and `TRUST_PROXY=true` as appropriate, and review applicable content-safety and service-provider obligations. **Stop the container before copying the SQLite data volume** so the WAL is checkpointed. Back up the complete `chat_data` volume; it contains both `chat.sqlite` and attachment files.
 
 ## Features
