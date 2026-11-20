@@ -500,6 +500,9 @@ window.__ModuleLoader__.load({
       src: '',
       expiresAt: 0,
       sessionId: '',
+      requestRevision: 0,
+      appliedRevision: 0,
+      reloading: false,
     }
 
     const sessionListeners = new Set()
@@ -511,7 +514,7 @@ window.__ModuleLoader__.load({
     }
 
     function handleFrameMessage(event) {
-      if (!persistentFrame.frame || event.source !== persistentFrame.frame.contentWindow) {
+      if (persistentFrame.reloading || !persistentFrame.frame || event.source !== persistentFrame.frame.contentWindow) {
         return
       }
       let origin
@@ -543,6 +546,17 @@ window.__ModuleLoader__.load({
       showRightSidebar: true,
     }
 
+    function createChatFrame() {
+      const frame = document.createElement('iframe')
+      frame.title = 'Chat'
+      frame.allow = 'clipboard-read; clipboard-write; microphone'
+      frame.style.cssText = 'display:block;width:100%;height:100%;border:0;background:transparent'
+      frame.addEventListener('load', () => {
+        if (persistentFrame.frame === frame) requestFrameSession()
+      })
+      return frame
+    }
+
     function ensurePersistentFrame() {
       if (persistentFrame.frame) {
         return persistentFrame
@@ -551,15 +565,30 @@ window.__ModuleLoader__.load({
       host.setAttribute('data-dsh-chat-frame', '')
       host.style.cssText =
         'position:fixed;z-index:5;overflow:hidden;display:none;background:var(--dsw-alias-bg-base,#fff);border-radius:0'
-      const frame = document.createElement('iframe')
-      frame.title = 'Chat'
-      frame.allow = 'clipboard-read; clipboard-write; microphone'
-      frame.style.cssText = 'display:block;width:100%;height:100%;border:0;background:transparent'
+      const frame = createChatFrame()
       host.appendChild(frame)
       document.body.appendChild(host)
       persistentFrame.host = host
       persistentFrame.frame = frame
       return persistentFrame
+    }
+
+    function applyFrameTarget(target) {
+      const overlay = ensurePersistentFrame()
+      if (target.revision !== overlay.requestRevision) return overlay
+      if (overlay.frame.getAttribute('src') !== target.src || overlay.appliedRevision !== target.revision) {
+        updateFrameSession('')
+        // A new browsing context forces a document load even when only the
+        // token fragment changed or the URL is identical.
+        const nextFrame = createChatFrame()
+        overlay.frame.replaceWith(nextFrame)
+        overlay.frame = nextFrame
+        overlay.appliedRevision = target.revision
+        overlay.reloading = false
+        nextFrame.src = target.src
+      }
+      if (!overlay.reloading) requestFrameSession()
+      return overlay
     }
 
     function WorkspaceSelect({ value, options, placeholder, disabled, ariaLabel, onChange }) {
@@ -708,13 +737,15 @@ window.__ModuleLoader__.load({
       const [importing, setImporting] = React.useState(false)
       const [error, setError] = React.useState('')
       const [notice, setNotice] = React.useState('')
-      const [frameKey, setFrameKey] = React.useState(0)
+      const [frameKey, setFrameKey] = React.useState(() => persistentFrame.requestRevision)
       const [settingsLoaded, setSettingsLoaded] = React.useState(() => Boolean(panelCache.baseUrl))
-      const [frameSrc, setFrameSrc] = React.useState(() =>
-        persistentFrame.baseUrl && persistentFrame.baseUrl === panelCache.baseUrl
+      const [frameTarget, setFrameTarget] = React.useState(() => ({
+        src: persistentFrame.baseUrl && persistentFrame.baseUrl === panelCache.baseUrl
           ? persistentFrame.src
-          : ''
-      )
+          : '',
+        revision: persistentFrame.appliedRevision,
+      }))
+      const frameSrc = frameTarget.src
       const slotRef = React.useRef(null)
       const mounted = React.useRef(true)
 
@@ -768,14 +799,14 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         let cancelled = false
         if (!baseUrl) {
-          setFrameSrc('')
+          setFrameTarget({ src: '', revision: frameKey })
           return undefined
         }
         if (!status?.connected) {
           persistentFrame.baseUrl = baseUrl
           persistentFrame.src = baseUrl
           persistentFrame.expiresAt = 0
-          setFrameSrc(baseUrl)
+          setFrameTarget({ src: baseUrl, revision: frameKey })
           return undefined
         }
         if (
@@ -783,17 +814,20 @@ window.__ModuleLoader__.load({
           persistentFrame.src &&
           persistentFrame.expiresAt > Date.now() + 60_000
         ) {
-          setFrameSrc(persistentFrame.src)
+          setFrameTarget({ src: persistentFrame.src, revision: frameKey })
           return undefined
         }
         void (async () => {
           try {
             const result = await hostRequest('browser-token', {})
-            if (cancelled) {
+            if (cancelled || frameKey !== persistentFrame.requestRevision) {
               return
             }
             if (typeof result?.token !== 'string') {
-              setFrameSrc(baseUrl)
+              persistentFrame.baseUrl = baseUrl
+              persistentFrame.src = baseUrl
+              persistentFrame.expiresAt = 0
+              setFrameTarget({ src: baseUrl, revision: frameKey })
               return
             }
             const url = new URL(baseUrl)
@@ -801,13 +835,13 @@ window.__ModuleLoader__.load({
             persistentFrame.baseUrl = baseUrl
             persistentFrame.src = url.toString()
             persistentFrame.expiresAt = Date.parse(String(result?.expiresAt || '')) || 0
-            setFrameSrc(url.toString())
+            setFrameTarget({ src: url.toString(), revision: frameKey })
           } catch {
-            if (!cancelled) {
+            if (!cancelled && frameKey === persistentFrame.requestRevision) {
               persistentFrame.baseUrl = baseUrl
               persistentFrame.src = baseUrl
               persistentFrame.expiresAt = 0
-              setFrameSrc(baseUrl)
+              setFrameTarget({ src: baseUrl, revision: frameKey })
             }
           }
         })()
@@ -821,12 +855,7 @@ window.__ModuleLoader__.load({
         if (!slot || !frameSrc) {
           return undefined
         }
-        const overlay = ensurePersistentFrame()
-        if (overlay.frame.getAttribute('src') !== frameSrc) {
-          updateFrameSession('')
-          overlay.frame.src = frameSrc
-        }
-        requestFrameSession()
+        const overlay = applyFrameTarget(frameTarget)
         let frameRequest = 0
         const place = () => {
           const rect = slot.getBoundingClientRect()
@@ -846,7 +875,7 @@ window.__ModuleLoader__.load({
           cancelAnimationFrame(frameRequest)
           overlay.host.style.display = 'none'
         }
-      }, [frameSrc])
+      }, [frameSrc, frameTarget.revision])
 
       React.useEffect(() => {
         sessionListeners.add(setSessionId)
@@ -932,9 +961,11 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'dcs-btn',
                     onClick: () => {
+                      persistentFrame.reloading = true
                       updateFrameSession('')
                       persistentFrame.expiresAt = 0
-                      setFrameKey((value) => value + 1)
+                      persistentFrame.requestRevision += 1
+                      setFrameKey(persistentFrame.requestRevision)
                     },
                   },
                   t('reload')
