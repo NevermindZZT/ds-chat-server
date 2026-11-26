@@ -1,8 +1,8 @@
 # DSH Chat plugin
 
-`@nevermindzzt/dsh-chat-server` opens your self-hosted DeepSeek Chat inside DSH. Use **Chat** in the left navigation for the full page, or enable its entry in the right-sidebar guide from the plugin settings. The full panel can import the current conversation into a DSH Workspace; the plugin also bridges Chat Server models, Skills and MCP tools.
+`@nevermindzzt/dsh-chat-server` opens your self-hosted DeepSeek Chat inside DSH. Use **Chat** in the left navigation for the full page, or enable its entry in the right-sidebar guide from the plugin settings. The full panel can import the current conversation into a DSH Workspace; the plugin also bridges Chat Server Skills. MCP tools configured in Chat Server stay inside Chat Server; configure MCP directly in DSH when a DSH session needs it.
 
-在 DSH 左侧的 **Chat** 中打开聊天页面，也可以在插件设置中启用右侧边栏入口。先配置服务端地址，再从网站 **设置 → DSH 插件配对** 生成一次性配对码并连接。聊天面板支持将当前会话导入指定的 DSH Workspace，同时提供模型、Skills 和 MCP 工具桥接。
+在 DSH 左侧的 **Chat** 中打开聊天页面，也可以在插件设置中启用右侧边栏入口。先配置服务端地址，再从网站 **设置 → DSH 插件配对** 生成一次性配对码并连接。聊天面板支持将当前会话导入指定的 DSH Workspace，同时提供 Skills 桥接。Chat Server 中配置的 MCP 工具只供 Chat Server 使用；DSH 会话需要 MCP 时请在 DSH 中直接配置。
 
 ## Install
 
@@ -88,11 +88,11 @@ The pairing token is held by DSH's credential service. For embedded sessions, a 
 
 The page and iframe talk to the Host through `POST /api/dsh-chat-server/plugin` on the authenticated DSH Connection Fetch carrier:
 
-`get-settings`, `save-settings`, `status`, `browser-token`, `pair`, `disconnect`, `sessions`, `session`, `create-session`, `save-session`, `delete-session`, `models`, `metrics`, `workspaces`, `import`, `stream`.
+`get-settings`, `save-settings`, `status`, `browser-token`, `pair`, `disconnect`, `sessions`, `session`, `create-session`, `save-session`, `delete-session`, `metrics`, `workspaces`, `import`.
 
 When third-party cookies are blocked, `browser-token` obtains a 12-hour Chat Server bearer token and passes it to the iframe in the URL fragment; the website stores it in sessionStorage and uses it for same-origin API requests. The fragment is removed from the address bar immediately and is never sent to the server in the request URL.
 
-Chat Server endpoints: `POST /api/v1/dsh/pair`, `POST /api/v1/dsh/revoke`, `GET /api/v1/dsh/models`, Skills and MCP Gateways, session CRUD, metrics, `POST /api/anthropic/v1/messages`, and attachment reads during import. The Host never forwards a Client-supplied upstream URL or Authorization header.
+Chat Server endpoints: `POST /api/v1/dsh/pair`, `POST /api/v1/dsh/revoke`, Skills Gateway, session CRUD, metrics, and attachment reads during import. The plugin does not register a model provider in DSH; use the **Chat** page for those conversations. The Host never forwards a Client-supplied upstream URL or Authorization header.
 
 ## Verification limits
 

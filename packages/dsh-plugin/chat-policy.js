@@ -9,7 +9,7 @@ export const CHAT_TOOLS = Object.freeze([
 
 export const Config = Schema.object({
   allowedGlobalTools: Schema.array(Schema.string()).default([])
-    .description('Additional exact tool names allowed in the Chat preset, including MCP tools.'),
+    .description('Additional exact tool names allowed in the Chat preset, such as tools from MCP servers configured in DSH.'),
   disabledTools: Schema.array(Schema.string()).default([])
     .description('Exact tool names denied in the Chat preset, including built-in tools.'),
 })

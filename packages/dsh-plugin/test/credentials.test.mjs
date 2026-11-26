@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseCredentialKey } from '@deepseek-ai/dsh-credentials'
-import { apply } from '../index.js'
+import { apply, inject } from '../index.js'
 
 test('plugin settings use valid credential keys and preserve pairing on toggle', async () => {
   const records = new Map()
   const tokenKey = 'dsh-chat-server/access-token'
   let handler
+  // The plugin used to require ctx.llm for its model provider. It must now work
+  // without the LLM service at all.
+  assert.equal(inject.includes('llm'), false)
   const ctx = {
-    llm: { registerAdapter() {} },
+    get() {
+      return undefined
+    },
     credentials: {
       async readRecord(key) {
         parseCredentialKey(key)
@@ -27,7 +32,6 @@ test('plugin settings use valid credential keys and preserve pairing on toggle',
     },
     connection: { fetch: { register(options) { handler = options.fetch; return () => {} } } },
     skills: { registerProvider() {} },
-    tools: { register() { return () => {} } },
     effect(fn) { return fn() },
     emit() {},
     logger: { warn() {} },
