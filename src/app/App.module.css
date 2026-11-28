@@ -68,4 +68,10 @@
         max(0px, env(safe-area-inset-top, 0px) - var(--app-viewport-top, 0px))
     );
   }
+
+  @supports not (height: 100dvh) {
+    .frame {
+      --app-viewport-height: 100vh;
+    }
+  }
 }
