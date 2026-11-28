@@ -30,6 +30,7 @@ import {
 } from './db.js'
 import { compactSession, readCompactionSettings } from './compaction.js'
 import { streamDeepSeekWithMcp } from './mcp-agent.js'
+import { DEFAULT_MODEL, MODELS, contextWindowFor } from './models.js'
 import {
   callMcpTool,
   deleteMcpServer,
@@ -148,13 +149,6 @@ function recordLoginFailure(ip) {
 const errorResponse = (reply, statusCode, message, code) =>
   reply.code(statusCode).send({ error: { message, ...(code ? { code } : {}) } })
 const fileKey = () => randomUUID().replaceAll('-', '')
-const contextWindowFor = (model) => {
-  const envName = `CONTEXT_WINDOW_${String(model ?? 'deepseek-flash')
-    .replace(/[^a-zA-Z0-9]/g, '_')
-    .toUpperCase()}`
-  const configured = Number(process.env[envName] ?? process.env.DEEPSEEK_CONTEXT_WINDOW ?? 128000)
-  return Number.isFinite(configured) && configured > 0 ? configured : 128000
-}
 const validId = (value) => typeof value === 'string' && /^[\w.-]{1,128}$/.test(value)
 
 async function cleanupUnusedAttachments(userId) {
@@ -272,6 +266,17 @@ app.get('/api/v1/settings', async (request) => ({
   settings: {},
 }))
 
+app.get('/api/v1/models', async () => ({
+  models: MODELS.map((model) => ({
+    id: model.id,
+    name: model.name,
+    contextWindow: contextWindowFor(model.id),
+    maxTokens: model.maxTokens,
+    vision: model.vision,
+    reasoning: model.reasoning,
+  })),
+}))
+
 app.put('/api/v1/settings/compaction', async (request, reply) => {
   const { autoEnabled, triggerRatio, targetRatio, retainRecentTurns } = request.body ?? {}
   if (
@@ -381,10 +386,15 @@ app.get('/api/models', async (request, reply) => {
   try {
     await verifyDeepSeekKey(key, request.raw.signal)
     return {
-      data: [
-        { id: 'deepseek-flash', display_name: 'DeepSeek Flash', type: 'model' },
-        { id: 'deepseek-v4-pro', display_name: 'DeepSeek V4 Pro', type: 'model' },
-      ],
+      data: MODELS.map((model) => ({
+        id: model.id,
+        display_name: model.name,
+        type: 'model',
+        context_window: contextWindowFor(model.id),
+        max_tokens: model.maxTokens,
+        vision: model.vision,
+        reasoning: model.reasoning,
+      })),
     }
   } catch (error) {
     return errorResponse(
@@ -426,7 +436,7 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
       generationId,
       request.chatUser.id,
       typeof sessionId === 'string' ? sessionId : null,
-      request.body?.model ?? 'deepseek-flash',
+      request.body?.model ?? DEFAULT_MODEL,
     ]
   )
   const controller = new AbortController()
@@ -793,20 +803,12 @@ app.get('/api/v1/dsh/models', async (request, reply) => {
   if (!apiKey) {
     return errorResponse(reply, 400, 'Configure a DeepSeek API Key first.')
   }
-  return [
-    {
-      id: 'deepseek-flash',
-      name: 'DeepSeek Flash',
-      contextWindow: contextWindowFor('deepseek-flash'),
-      maxTokens: 8192,
-    },
-    {
-      id: 'deepseek-v4-pro',
-      name: 'DeepSeek V4 Pro',
-      contextWindow: contextWindowFor('deepseek-v4-pro'),
-      maxTokens: 8192,
-    },
-  ]
+  return MODELS.map((model) => ({
+    id: model.id,
+    name: model.name,
+    contextWindow: contextWindowFor(model.id),
+    maxTokens: model.maxTokens,
+  }))
 })
 
 app.post('/api/v1/dsh/messages', async (request, reply) => {

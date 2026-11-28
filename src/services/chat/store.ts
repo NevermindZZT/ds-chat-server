@@ -4,7 +4,8 @@ import { create } from 'zustand'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import { ApiError, streamMessage } from '../api/client.js'
-import type { ChatModel, CreateMessageRequest } from '../api/types.js'
+import type { ChatModel, CreateMessageRequest, ReasoningEffort } from '../api/types.js'
+import { getModelInfo, normalizeEffort } from '../models.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
   cancelUpload,
@@ -13,7 +14,11 @@ import {
   uploadAttachment,
   useUploads,
 } from '../attachments.js'
-import { useSettings } from '../settings.js'
+import {
+  setEffort as setDefaultEffort,
+  setModel as setDefaultModel,
+  useSettings,
+} from '../settings.js'
 import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
 import * as db from './db.js'
 import {
@@ -41,8 +46,6 @@ import {
   type UserMessage,
 } from './types.js'
 
-/** deepseek-flash 同时支持深度思考与图片输入 */
-const MODEL: ChatModel = 'deepseek-flash'
 /** 所有生成请求统一携带的助手身份说明 */
 const SYSTEM_PROMPT = '该助手为DeepSeek，由深度求索公司创造。'
 /** 保留最近打开的详情；当前会话、生成中及尚未成功保存的会话不淘汰。 */
@@ -262,21 +265,28 @@ export const bindChatPersistence = () => {
   }
 }
 
-/** 按当前开关创建回复：深度思考对应 thinking，智能搜索控制 deepseek_web_search。 */
-const createReply = (): AssistantMessage => {
-  const { thinking, search } = useSettings.getState()
+/** 回复沿用会话内已选的模型与等级，未选择时使用全局默认。 */
+const createReply = (session?: Session): AssistantMessage => {
+  const { model, effort, search } = useSettings.getState()
+  const replyModel = session?.model ?? model
+  const replyEffort = normalizeEffort(replyModel, session?.effort ?? effort)
   return {
     id: createId(),
     role: 'assistant',
     createdAt: Date.now(),
-    model: MODEL,
-    thinking,
+    model: replyModel,
+    effort: replyEffort,
+    thinking: replyEffort !== 'off',
     search,
     prefix: true,
     status: 'pending',
     blocks: [],
   }
 }
+
+/** 旧回复没有 effort 时，用 thinking 开关推断等级。 */
+const replyEffort = (reply: AssistantMessage): ReasoningEffort =>
+  reply.effort ?? (reply.thinking ? 'high' : 'off')
 
 /** 仍在生成中的回复（页面关闭或导出时未结束）按「已停止」处理 */
 const settleInterrupted = (session: Session): Session => {
@@ -626,6 +636,42 @@ const runSkillCommand = async (sessionId: string, argument: string) => {
 }
 
 /**
+ * 切换会话使用的模型；null 表示尚未创建会话，写入新会话的默认设置。
+ * 模型变化时把不受支持的思考等级收回「关闭」。
+ */
+export const setSessionModel = (sessionId: string | null, model: ChatModel) => {
+  if (sessionId === null) {
+    setDefaultModel(model)
+    return
+  }
+  if (!getSession(sessionId)) {
+    return
+  }
+  updateSession(sessionId, (session) => ({
+    ...session,
+    model,
+    effort: normalizeEffort(model, session.effort ?? useSettings.getState().effort),
+  }))
+  persist(sessionId)
+}
+
+/** 切换会话的思考等级；null 表示尚未创建会话，写入新会话的默认设置。 */
+export const setSessionEffort = (sessionId: string | null, effort: ReasoningEffort) => {
+  if (sessionId === null) {
+    setDefaultEffort(effort)
+    return
+  }
+  if (!getSession(sessionId)) {
+    return
+  }
+  updateSession(sessionId, (session) => ({
+    ...session,
+    effort: normalizeEffort(session.model ?? useSettings.getState().model, effort),
+  }))
+  persist(sessionId)
+}
+
+/**
  * 提交指定会话的最新草稿；null 表示新建会话。
  * 同步接收成功才清空草稿，附件原件由会话接管；保存失败仍通过保存入口重试。
  */
@@ -713,7 +759,7 @@ export const sendMessage = (targetSessionId: string | null) => {
     })),
     createdAt: now,
   }
-  const reply = createReply()
+  const reply = createReply(current)
   updateSession(sessionId, (session) => ({
     ...appendBranch(session, history.at(-1)?.id ?? null, [question, reply]),
     updatedAt: now,
@@ -747,7 +793,7 @@ export const regenerateReply = (sessionId: string, messageId?: string) => {
     return
   }
   const history = path.slice(0, index - 1)
-  const reply = createReply()
+  const reply = createReply(session)
   updateSession(sessionId, (s) => ({
     ...appendBranch(s, question.id, [reply]),
     updatedAt: Date.now(),
@@ -780,7 +826,7 @@ export const editMessage = (sessionId: string, messageId: string, content: strin
     files: previous.files,
     createdAt: Date.now(),
   }
-  const reply = createReply()
+  const reply = createReply(session)
   updateSession(sessionId, (s) => ({
     ...appendBranch(s, path[index - 1]?.id ?? null, [question, reply]),
     updatedAt: Date.now(),
@@ -825,12 +871,18 @@ export const continueReply = (sessionId: string, messageId: string) => {
   ) {
     return
   }
-  const { thinking, search } = useSettings.getState()
+  const { model, effort, search } = useSettings.getState()
+  const replyModel = previous.model ?? model
+  const nextEffort = normalizeEffort(
+    replyModel,
+    previous.effort ?? (previous.thinking ? 'high' : effort)
+  )
   const reply: AssistantMessage = {
     ...previous,
-    // 未记录请求配置的回复，续写时使用默认模型和当前开关。
-    model: previous.model ?? MODEL,
-    thinking: previous.thinking ?? thinking,
+    // 未记录请求配置的回复，续写时使用默认模型和当前设置。
+    model: replyModel,
+    effort: nextEffort,
+    thinking: nextEffort !== 'off',
     search: previous.search ?? search,
     status: 'pending',
     stopReason: undefined,
@@ -1139,20 +1191,24 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         const system = currentSession?.compaction?.summary
           ? `${SYSTEM_PROMPT}\n\nEarlier conversation summary:\n${currentSession.compaction.summary}`
           : SYSTEM_PROMPT
+        const requestModel = initial.model ?? useSettings.getState().model
+        const requestEffort = normalizeEffort(requestModel, replyEffort(initial))
         const messages = toRequestMessages(
           contextHistory,
           prepared.question,
           prepared.prefix,
-          initial.thinking ?? false,
-          latestReminder
+          requestEffort !== 'off',
+          latestReminder,
+          getModelInfo(requestModel).vision
         )
         const events = streamMessage(
           useSettings.getState().apiKey ?? '',
           {
-            model: initial.model ?? MODEL,
+            model: requestModel,
             system,
             messages,
-            thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
+            thinking: { type: requestEffort === 'off' ? 'disabled' : 'enabled' },
+            ...(requestEffort === 'off' ? {} : { output_config: { effort: requestEffort } }),
             safety_check: SAFETY_CHECK,
             tools: serverTools(initial.search ?? false),
             ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),

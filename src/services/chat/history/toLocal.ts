@@ -217,6 +217,8 @@ const toAssistant = (message: ChatMessage): AssistantMessage => {
     role: 'assistant',
     createdAt: time(message.inserted_at),
     model: null,
+    // 导出格式只有思考开关，导入后按「高」还原等级。
+    effort: message.thinking_enabled ? 'high' : 'off',
     thinking: message.thinking_enabled,
     search: message.search_enabled,
     prefix: false,

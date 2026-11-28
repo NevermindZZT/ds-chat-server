@@ -298,6 +298,16 @@ export const IconThinkOutline14 = () => (
   </svg>
 )
 
+/** 模型选择：四角星，区分「模型」与思考图标 */
+export const IconModelOutline14 = () => (
+  <svg width={14} height={14} viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M7 0.9L8.32 4.92C8.42 5.22 8.66 5.46 8.96 5.56L13.1 7L8.96 8.44C8.66 8.54 8.42 8.78 8.32 9.08L7 13.1L5.68 9.08C5.58 8.78 5.34 8.54 5.04 8.44L0.9 7L5.04 5.56C5.34 5.46 5.58 5.22 5.68 4.92Z"
+      fill="currentColor"
+    />
+  </svg>
+)
+
 export const IconThinkOutline16 = () => (
   <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path

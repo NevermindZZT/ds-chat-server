@@ -255,6 +255,19 @@
   display: none;
 }
 
+/* 模型始终显示当前选择：空间不足时收窄并省略，而不是退化成只有图标 */
+.modelToggle {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 180px;
+}
+
+.modelLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .toggle {
   display: inline-flex;
   flex-shrink: 0;

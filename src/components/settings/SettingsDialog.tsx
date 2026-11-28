@@ -26,13 +26,21 @@ import { useChatStore } from '../../services/chat/store.js'
 import { regionCodes, getRegionName, provinces } from '../../services/location.js'
 import {
   isChineseBrowser,
+  setEffort,
   setLocale,
   setLocation,
+  setModel,
   setThemePreference,
   setTtsVoice,
   useSettings,
   type ThemePreference,
 } from '../../services/settings.js'
+import {
+  EFFORT_LABEL_KEYS,
+  getModelInfo,
+  normalizeEffort,
+  useModels,
+} from '../../services/models.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
@@ -117,6 +125,7 @@ const SettingsContent = ({
             <>
               <ThemeSetting />
               <LocaleSetting />
+              <ModelSetting />
               <TtsVoiceSetting />
               <LocationSetting />
               <ContextCompactionSetting />
@@ -312,6 +321,49 @@ const LocaleSetting = () => {
         />
       }
     />
+  )
+}
+
+/** 新会话的默认模型与思考等级；会话内选择会覆盖这里的默认值 */
+const ModelSetting = () => {
+  const t = useTranslate()
+  const model = useSettings((state) => state.model)
+  const effort = useSettings((state) => state.effort)
+  const models = useModels((state) => state.models)
+  const levels = getModelInfo(model).reasoning
+  return (
+    <>
+      <SettingCell
+        label={t('settingsModel')}
+        status={null}
+        action={
+          <Select
+            ariaLabel={t('settingsModel')}
+            value={model}
+            options={models.map((item) => ({ value: item.id, label: item.name }))}
+            onChange={(next) => {
+              setModel(next)
+              setEffort(normalizeEffort(next, effort))
+            }}
+          />
+        }
+      />
+      <SettingCell
+        label={t('settingsReasoningEffort')}
+        status={null}
+        action={
+          <Select
+            ariaLabel={t('settingsReasoningEffort')}
+            value={normalizeEffort(model, effort)}
+            options={levels.map((level) => ({
+              value: level,
+              label: t(EFFORT_LABEL_KEYS[level]),
+            }))}
+            onChange={setEffort}
+          />
+        }
+      />
+    </>
   )
 }
 

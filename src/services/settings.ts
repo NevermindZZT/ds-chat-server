@@ -1,5 +1,7 @@
 import { create } from 'zustand'
+import type { ChatModel, ReasoningEffort } from './api/types.js'
 import type { TtsVoice } from './api/speech.js'
+import { DEFAULT_EFFORT, DEFAULT_MODEL, isChatModel, isReasoningEffort } from './models.js'
 import { normalizeLocation, type UserLocation } from './location.js'
 
 export type Locale = 'zh-CN' | 'en-US'
@@ -7,14 +9,17 @@ export type Locale = 'zh-CN' | 'en-US'
 /** 主题偏好；默认跟随系统 */
 export type ThemePreference = 'light' | 'dark' | 'system'
 
-/** 本机设置，存 localStorage：API Key、语言、主题、位置、朗读音色、深度思考与智能搜索开关、侧边栏收起状态 */
+/** 本机设置，存 localStorage：语言、主题、位置、朗读音色、默认模型与思考等级、智能搜索开关、侧边栏收起状态 */
 type Settings = {
   apiKey: string | null
   locale: Locale
   themePreference: ThemePreference
   location: UserLocation | null
   ttsVoice: TtsVoice
-  thinking: boolean
+  /** 新会话默认模型；已在会话内选择过的模型覆盖它 */
+  model: ChatModel
+  /** 新会话默认思考等级；off 表示关闭思考 */
+  effort: ReasoningEffort
   search: boolean
   siderCollapsed: boolean
 }
@@ -25,7 +30,10 @@ const KEYS = {
   location: 'chat-demo:location',
   themePreference: 'chat-demo:theme-preference',
   ttsVoice: 'chat-demo:tts-voice',
-  thinking: 'chat-demo:thinking',
+  model: 'chat-demo:model',
+  effort: 'chat-demo:effort',
+  /** 旧版只有深度思考开关，用于迁移 */
+  legacyThinking: 'chat-demo:thinking',
   search: 'chat-demo:search',
   siderCollapsed: 'chat-demo:sider-collapsed',
 } as const
@@ -90,6 +98,20 @@ const initialThemePreference = (): ThemePreference => {
 /** 未保存过时使用服务端默认音色 stella（海星） */
 const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide' : 'stella')
 
+const initialModel = (): ChatModel => {
+  const saved = read(KEYS.model)
+  return isChatModel(saved) ? saved : DEFAULT_MODEL
+}
+
+/** 旧版只有深度思考开关：开过就迁移到「高」，否则关闭 */
+const initialEffort = (): ReasoningEffort => {
+  const saved = read(KEYS.effort)
+  if (isReasoningEffort(saved)) {
+    return saved
+  }
+  return read(KEYS.legacyThinking) === 'true' ? 'high' : DEFAULT_EFFORT
+}
+
 export const useSettings = create<Settings>(() => ({
   // API Key now lives encrypted in the server; only a non-secret configured sentinel is used here.
   apiKey: null,
@@ -97,10 +119,14 @@ export const useSettings = create<Settings>(() => ({
   location: initialLocation(),
   themePreference: initialThemePreference(),
   ttsVoice: initialTtsVoice(),
-  thinking: read(KEYS.thinking) === 'true',
+  model: initialModel(),
+  effort: initialEffort(),
   search: read(KEYS.search) === 'true',
   siderCollapsed: read(KEYS.siderCollapsed) === 'true',
 }))
+
+// 旧开关已经迁移到思考等级，清掉避免下次启动又被读回来。
+write(KEYS.legacyThinking, null)
 
 export const setLocale = (locale: Locale) => {
   write(KEYS.locale, locale)
@@ -128,9 +154,14 @@ export const setApiKey = (apiKey: string | null) => {
   useSettings.setState({ apiKey: apiKey ? 'configured' : null })
 }
 
-export const setThinking = (thinking: boolean) => {
-  write(KEYS.thinking, String(thinking))
-  useSettings.setState({ thinking })
+export const setModel = (model: ChatModel) => {
+  write(KEYS.model, model)
+  useSettings.setState({ model })
+}
+
+export const setEffort = (effort: ReasoningEffort) => {
+  write(KEYS.effort, effort)
+  useSettings.setState({ effort })
 }
 
 export const setSearch = (search: boolean) => {

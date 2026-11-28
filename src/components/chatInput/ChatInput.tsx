@@ -5,11 +5,17 @@ import {
   IconPaperclipOutline16,
   IconSendOutline16,
   IconStopFill16,
-  IconThinkOutline14,
 } from '../base/icons.js'
-import { setSearch, setThinking, useSettings } from '../../services/settings.js'
+import { setSearch, useSettings } from '../../services/settings.js'
+import { getModelInfo, normalizeEffort } from '../../services/models.js'
 import { useIsMobile } from '../../app/viewport.js'
-import { sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
+import {
+  sendMessage,
+  setSessionEffort,
+  setSessionModel,
+  stopReply,
+  useChatStore,
+} from '../../services/chat/store.js'
 import {
   addDraftFiles,
   EMPTY_DRAFT,
@@ -28,6 +34,7 @@ import { DragMask, useFileDrop } from './DragMask.js'
 import { showToast } from '../base/toastState.js'
 import { ACCEPT, useUploads } from '../../services/attachments.js'
 import { DraftAttachments } from './DraftAttachments.js'
+import { ModelMenu } from './ModelMenu.js'
 import { useVoiceInput } from './useVoiceInput.js'
 import { VoiceButton } from './VoiceButton.js'
 import { Spectrum } from './Spectrum.js'
@@ -49,7 +56,17 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const streaming = useChatStore(
     (state) => sessionId !== null && Object.hasOwn(state.streaming, sessionId)
   )
-  const thinking = useSettings((state) => state.thinking)
+  const sessionModel = useChatStore((state) =>
+    sessionId === null ? undefined : state.sessionCache[sessionId]?.model
+  )
+  const sessionEffort = useChatStore((state) =>
+    sessionId === null ? undefined : state.sessionCache[sessionId]?.effort
+  )
+  const defaultModel = useSettings((state) => state.model)
+  const defaultEffort = useSettings((state) => state.effort)
+  const model = sessionModel ?? defaultModel
+  const effort = normalizeEffort(model, sessionEffort ?? defaultEffort)
+  const modelInfo = getModelInfo(model)
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
   const search = useSettings((state) => state.search)
@@ -78,7 +95,17 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     if (files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
       return
     }
-    const error = addDraftFiles(sessionId, files, useSettings.getState().apiKey ?? '')
+    // 不支持视觉的模型直接拒绝图片，避免发到服务端才报错
+    const accepted = modelInfo.vision
+      ? files
+      : files.filter((file) => !file.type.startsWith('image/'))
+    if (accepted.length < files.length) {
+      showToast({ key: 'modelNoVision', type: 'error' })
+    }
+    if (accepted.length === 0) {
+      return
+    }
+    const error = addDraftFiles(sessionId, accepted, useSettings.getState().apiKey ?? '')
     if (error) {
       showToast(error)
     }
@@ -138,6 +165,10 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       voice.status !== 'idle' ||
       !prepareDraftMessage(getDraft(sessionId), useUploads.getState().tasks)
     ) {
+      return
+    }
+    if (getDraft(sessionId).attachments.some((item) => item.isImage) && !modelInfo.vision) {
+      showToast({ key: 'modelNoVision', type: 'error' })
       return
     }
     // 文本与上传完成态由提交动作读取最新快照，不使用上一次渲染的草稿。
@@ -200,20 +231,18 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         </div>
       </div>
       <div className={styles.functionRow}>
-        {/* 深度思考 / 智能搜索开关，tooltip 在按钮上方 */}
+        {/* 模型与思考等级 / 智能搜索开关，浮层在按钮上方 */}
         <div ref={togglesRef} className={styles.toggles}>
-          <Tooltip content={t('deactivatedThinkTooltip')}>
-            <button
-              type="button"
-              className={clsx(styles.toggle, thinking && styles.selected)}
-              aria-label={t('thinkingSwitch')}
-              aria-pressed={thinking}
-              onClick={() => setThinking(!thinking)}
-            >
-              <IconThinkOutline14 />
-              <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
-            </button>
-          </Tooltip>
+          <ModelMenu
+            model={model}
+            effort={effort}
+            sessionScoped={sessionId !== null}
+            disabled={importingHistory}
+            className={clsx(styles.toggle, styles.modelToggle)}
+            labelClassName={styles.modelLabel}
+            onModelChange={(next) => setSessionModel(sessionId, next)}
+            onEffortChange={(next) => setSessionEffort(sessionId, next)}
+          />
           <Tooltip content={t('deactivatedSearchTooltip')}>
             <button
               type="button"

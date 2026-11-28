@@ -4,6 +4,7 @@ import type {
   ChatModel,
   MessageUsage,
   McpToolActivityBlock,
+  ReasoningEffort,
   ServerToolBlock,
   StopDetails,
   StopReason,
@@ -80,6 +81,8 @@ export type AssistantMessage = MessageBranch & {
   createdAt: number
   /** 未记录模型时为 null，续写使用当前默认模型。 */
   model: ChatModel | null
+  /** 本轮思考等级；旧数据缺省时按 thinking 推断 */
+  effort?: ReasoningEffort
   /** 请求时是否开启深度思考 */
   thinking?: boolean
   /** 请求时是否声明 deepseek_web_search；关闭时仍声明 deepseek_read_url */
@@ -135,6 +138,10 @@ export type Session = {
   compaction?: SessionCompaction
   /** Skill names enabled for upcoming requests in this conversation. */
   activeSkills?: string[]
+  /** 会话内选择的模型；缺省继承全局默认 */
+  model?: ChatModel
+  /** 会话内选择的思考等级；缺省继承全局默认 */
+  effort?: ReasoningEffort
 }
 
 /** 会话列表元数据；消息只在打开会话时加载。 */
