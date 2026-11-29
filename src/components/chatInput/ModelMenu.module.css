@@ -109,42 +109,57 @@
   background: var(--dsw-alias-border-l2);
 }
 
-.efforts {
+.effortHeader {
   display: flex;
-  gap: 4px;
-  padding: 2px 4px 4px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px 2px;
 }
 
-.effort {
-  flex: 1;
-  height: 30px;
-  padding: 0 4px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 20px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--ds-transition-duration) var(--ds-ease-in-out),
-    color var(--ds-transition-duration) var(--ds-ease-in-out);
-
-  &:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
+.effortHeader .sectionTitle {
+  padding: 0;
 }
 
-.effortSelected {
-  border-color: var(--dsw-alias-button-ghost-active-border);
-  background: var(--dsw-alias-button-ghost-active-fill);
+.effortValue {
+  flex-shrink: 0;
   color: var(--dsw-alias-brand-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
 
-  &:hover {
-    background: var(--dsw-alias-button-ghost-active-hover);
-  }
+.effortSlider {
+  display: grid;
+  gap: 4px;
+  padding: 2px 8px 4px;
+}
+
+.effortSlider input[type='range'] {
+  display: block;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--dsw-alias-brand-primary);
+  cursor: pointer;
+}
+
+.effortScale {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.effortTick {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  transition: color var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+
+.effortTickActive {
+  color: var(--dsw-alias-brand-text);
+  font-weight: 500;
 }
 
 .hint,

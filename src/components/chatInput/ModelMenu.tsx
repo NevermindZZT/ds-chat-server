@@ -111,24 +111,39 @@ export const ModelMenu = ({
               {info.reasoning.length > 1 ? (
                 <>
                   <div className={styles.divider} />
-                  <div className={styles.sectionTitle}>{t('modelPickerEffort')}</div>
-                  <div
-                    role="radiogroup"
-                    aria-label={t('modelPickerEffort')}
-                    className={styles.efforts}
-                  >
-                    {info.reasoning.map((level) => (
-                      <button
-                        key={level}
-                        type="button"
-                        role="radio"
-                        aria-checked={level === effort}
-                        className={clsx(styles.effort, level === effort && styles.effortSelected)}
-                        onClick={() => onEffortChange(level)}
-                      >
-                        {t(EFFORT_LABEL_KEYS[level])}
-                      </button>
-                    ))}
+                  <div className={styles.effortHeader}>
+                    <span className={styles.sectionTitle}>{t('modelPickerEffort')}</span>
+                    <span className={styles.effortValue}>{effortLabel}</span>
+                  </div>
+                  <div className={styles.effortSlider}>
+                    <input
+                      type="range"
+                      min={0}
+                      max={info.reasoning.length - 1}
+                      step={1}
+                      value={Math.max(0, info.reasoning.indexOf(effort))}
+                      aria-label={t('modelPickerEffort')}
+                      aria-valuetext={effortLabel}
+                      onChange={(event) => {
+                        const next = info.reasoning[Number(event.target.value)]
+                        if (next) {
+                          onEffortChange(next)
+                        }
+                      }}
+                    />
+                    <div className={styles.effortScale} aria-hidden="true">
+                      {info.reasoning.map((level) => (
+                        <span
+                          key={level}
+                          className={clsx(
+                            styles.effortTick,
+                            level === effort && styles.effortTickActive
+                          )}
+                        >
+                          {t(EFFORT_LABEL_KEYS[level])}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                   <p className={styles.hint}>{t('reasoningEffortHint')}</p>
                 </>

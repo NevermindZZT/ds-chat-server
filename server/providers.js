@@ -445,7 +445,173 @@ export async function loadAttachment(userId, fileId) {
   }
 }
 
+
+const firstPositiveInt = (...values) => {
+  for (const value of values) {
+    const number = Number(value)
+    if (Number.isInteger(number) && number > 0) {
+      return number
+    }
+  }
+  return null
+}
+
+const includesModality = (value, modality) =>
+  Array.isArray(value) && value.some((item) => String(item).toLowerCase() === modality)
+
+/**
+ * 把上游 /models 条目归一化为可编辑的模型建议。
+ * 不同网关暴露的元数据差异很大：能读到的上下文、输出上限、图片/文档能力直接用，
+ * 读不到的按协议给安全默认值，用户仍可在设置里调整。
+ */
+const providerModelSuggestion = (item, kind) => {
+  if (!item || typeof item !== 'object') {
+    return null
+  }
+  const id = typeof item.id === 'string' ? item.id.trim() : ''
+  if (!MODEL_ID.test(id)) {
+    return null
+  }
+  const modalities = item.architecture?.input_modalities ?? item.input_modalities
+  const capabilities = item.capabilities ?? {}
+  const contextWindow = clampInt(
+    firstPositiveInt(
+      item.context_length,
+      item.context_window,
+      item.max_context_length,
+      item.max_input_tokens,
+      item.top_provider?.context_length,
+      item.limits?.context_window
+    ),
+    1024,
+    2_000_000,
+    128_000
+  )
+  const maxTokens = clampInt(
+    firstPositiveInt(
+      item.max_completion_tokens,
+      item.max_output_tokens,
+      item.top_provider?.max_completion_tokens,
+      item.limits?.max_output_tokens
+    ),
+    1,
+    1_000_000,
+    Math.min(8192, contextWindow)
+  )
+  const vision =
+    capabilities.vision === true ||
+    item.supports_vision === true ||
+    includesModality(modalities, 'image')
+  const documents =
+    kind !== 'openai-chat' &&
+    (capabilities.documents === true ||
+      includesModality(modalities, 'file') ||
+      includesModality(modalities, 'pdf'))
+  const reasoning =
+    capabilities.reasoning === false || capabilities.thinking === false
+      ? ['off']
+      : ['off', 'low', 'high', 'max']
+  return {
+    id,
+    name:
+      (typeof item.display_name === 'string' && item.display_name.trim()) ||
+      (typeof item.name === 'string' && item.name.trim()) ||
+      id,
+    contextWindow,
+    maxTokens,
+    vision,
+    documents,
+    reasoning,
+    search: 'client',
+    prefix: kind === 'anthropic',
+  }
+}
+
+/** 明显非对话用途的模型（向量、语音、审核、图像生成等）不进入聊天模型目录 */
+const NON_CHAT_MODEL =
+  /(^|[-_/.:\s])(embedding|embed|tts|whisper|transcrib\w*|moderation|rerank\w*|dall-e|imagen|image|audio|speech|voice|realtime|diffusion|ocr)([-_/.:\s]|$)/i
+
+const modelsEndpoint = (baseUrl) => {
+  const base = normalizeBaseUrl(baseUrl)
+  return new URL(`${base.endsWith('/v1') ? base : `${base}/v1`}/models`)
+}
+
+/**
+ * 从上游拉取模型目录。仅接受经过 SSRF 校验的地址，拒绝重定向。
+ * 支持 Anthropic 的 after_id 分页；其他兼容网关忽略该参数。
+ */
+export async function fetchProviderModels({ baseUrl, kind, apiKey, allowPrivateNetwork }) {
+  if (!PROVIDER_KINDS.includes(kind)) {
+    throw new Error('Choose a supported protocol.')
+  }
+  if (typeof apiKey !== 'string' || !apiKey) {
+    throw new Error('Enter an API key first.')
+  }
+  await assertSafeBaseUrl(baseUrl, allowPrivateNetwork)
+  const headers =
+    kind === 'anthropic'
+      ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
+      : { Authorization: `Bearer ${apiKey}` }
+  const collected = []
+  let afterId = null
+  for (let page = 0; page < 5; page += 1) {
+    const url = modelsEndpoint(baseUrl)
+    url.searchParams.set('limit', '1000')
+    if (afterId) {
+      url.searchParams.set('after_id', afterId)
+    }
+    const response = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(20_000),
+      redirect: 'error',
+    })
+    if (!response.ok) {
+      const text = (await response.text().catch(() => '')).slice(0, 500)
+      if (response.status === 404 || response.status === 405) {
+        throw new Error('This endpoint does not expose a model list.')
+      }
+      throw new Error(text || `Provider returned ${response.status}.`)
+    }
+    const body = await response.json().catch(() => null)
+    const items = Array.isArray(body)
+      ? body
+      : Array.isArray(body?.data)
+        ? body.data
+        : Array.isArray(body?.models)
+          ? body.models
+          : []
+    collected.push(...items)
+    if (body?.has_more !== true || typeof body?.last_id !== 'string' || !body.last_id) {
+      break
+    }
+    afterId = body.last_id
+  }
+  const seen = new Set()
+  const models = []
+  let skipped = 0
+  for (const item of collected) {
+    const model = providerModelSuggestion(item, kind)
+    if (!model || seen.has(model.id)) {
+      continue
+    }
+    seen.add(model.id)
+    if (NON_CHAT_MODEL.test(model.id) || NON_CHAT_MODEL.test(model.name)) {
+      skipped += 1
+      continue
+    }
+    models.push(model)
+    if (models.length >= 200) {
+      break
+    }
+  }
+  if (models.length === 0) {
+    throw new Error('The provider returned no usable chat models.')
+  }
+  return { models, skipped, truncated: models.length >= 200 }
+}
+
 /** 供应商连通性测试：优先请求 /models，404 时只确认密钥格式可用 */
+
 export async function testProvider(provider) {
   const base = normalizeBaseUrl(provider.baseUrl)
   const endpoint = base.endsWith('/v1') ? `${base}/models` : `${base}/v1/models`

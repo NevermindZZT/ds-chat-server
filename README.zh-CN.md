@@ -47,8 +47,8 @@ Compose 默认只绑定本机回环地址。若要公网访问，应通过反向
 ## 功能
 
 - **Chat Demo 功能**：多会话、自动标题、编辑/重新生成/继续、消息分支、流式回答、思考过程展示、网页搜索、URL 阅读、引用、文件、内容安全、语音转写/朗读、Markdown/KaTeX/Mermaid、中英文、浅色/深色和响应式布局。
-- **模型与思考等级**：输入框左侧可选择 DeepSeek Flash（支持图片）、DeepSeek V4 Pro，或自定义供应商提供的模型，并单独选择关闭 / 低 / 高 / 最高四档思考等级。会话内切换只影响该会话；**设置 → 通用设置** 配置新会话默认值。所选模型不支持图片时会拒绝图片上传，历史图片也不会发给该模型。
-- **模型服务**：在 **设置 → 模型服务** 接入 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 兼容服务。每个供应商保存加密 API Key、Base URL 和模型列表（上下文窗口、最大输出、图片/文档、思考等级、服务端搜索、续写）。模型在输入框里显示为 `provider/model`。默认只允许公网 HTTPS；仅在接入 Ollama、LM Studio 等自建网关时开启「允许本地/内网地址」。Chat Completions 不支持文档附件，assistant 前缀续写仅 Anthropic Messages 支持。
+- **模型与思考等级**：输入框左侧可选择 DeepSeek Flash（支持图片）、DeepSeek V4 Pro，或自定义供应商提供的模型，并通过滑动条选择关闭 / 低 / 高 / 最高四档思考等级。会话内切换只影响该会话；**设置 → 通用设置** 配置新会话默认值。所选模型不支持图片时会拒绝图片上传，历史图片也不会发给该模型。
+- **模型服务**：在 **设置 → 模型服务** 接入 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 兼容服务。每个供应商保存加密 API Key、Base URL 和模型列表（上下文窗口、最大输出、图片/文档、思考等级、服务端搜索、续写）。从上游拉取模型列表后勾选需要添加的模型，上下文窗口、输出上限与能力会自动填入并可继续调整。模型在输入框里显示为 `provider/model`。默认只允许公网 HTTPS；仅在接入 Ollama、LM Studio 等自建网关时开启「允许本地/内网地址」。Chat Completions 不支持文档附件，assistant 前缀续写仅 Anthropic Messages 支持。
 - **服务端持久化**：账户、加密 API 凭证、会话及分支、上传文件原件、历史 ZIP 导入导出和性能指标。
 - **账号管理**：在 **设置 → 账号** 中修改管理员用户名和密码；首次登录仍会强制修改初始密码。密码至少 8 个字符。登录会话有效期 30 天，持续使用会自动续期。
 - **MCP**：在 **设置 → MCP** 配置 Streamable HTTP 或加入命令白名单的 stdio Server，测试工具发现并按需启用；新连接默认停用。stdio 命令必须在 `MCP_STDIO_ALLOWLIST` 中明确允许且程序已安装在容器内。

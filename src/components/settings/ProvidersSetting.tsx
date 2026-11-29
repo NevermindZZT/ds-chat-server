@@ -1,3 +1,4 @@
+import clsx from 'clsx'
 import { useEffect, useState } from 'react'
 import type { ReasoningEffort } from '../../services/api/types.js'
 import { loadModels } from '../../services/models.js'
@@ -6,7 +7,7 @@ import { Button } from '../base/Button.js'
 import { IconButton } from '../base/IconButton.js'
 import { Modal } from '../base/Modal.js'
 import { Select } from '../base/Select.js'
-import { IconTrashOutline16 } from '../base/icons.js'
+import { IconChevronDownOutline14, IconTrashOutline16 } from '../base/icons.js'
 import { showToast } from '../base/toastState.js'
 import styles from './ProvidersSetting.module.css'
 
@@ -108,6 +109,18 @@ const toDraft = (provider?: Provider): Draft =>
         models: [emptyModel()],
       }
 
+const fetchedToDraft = (model: ProviderModel): ModelDraft => ({
+  id: model.id,
+  name: model.name === model.id ? '' : model.name,
+  contextWindow: String(model.contextWindow),
+  maxTokens: String(model.maxTokens),
+  vision: model.vision === true,
+  documents: model.documents === true,
+  thinking: Array.isArray(model.reasoning) && model.reasoning.some((level) => level !== 'off'),
+  search: model.search === 'none' ? 'none' : 'client',
+  prefix: model.prefix === true,
+})
+
 const toPayload = (draft: Draft) => ({
   name: draft.name,
   kind: draft.kind,
@@ -126,6 +139,11 @@ const toPayload = (draft: Draft) => ({
     prefix: model.prefix,
   })),
 })
+
+const formatTokens = (value: string) => {
+  const number = Number(value)
+  return Number.isFinite(number) && number > 0 ? number.toLocaleString() : value
+}
 
 const readError = async (response: Response) => {
   const body = (await response.json().catch(() => null)) as { error?: { message?: string } } | null
@@ -342,6 +360,14 @@ const ProviderDialog = ({
   const [draft, setDraft] = useState<Draft>(() => toDraft(provider))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [pulling, setPulling] = useState(false)
+  const [pullError, setPullError] = useState<string | null>(null)
+  const [pullNote, setPullNote] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState<number | null>(null)
+  const [filter, setFilter] = useState('')
+  const [candidates, setCandidates] = useState<ProviderModel[] | null>(null)
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const [candidateFilter, setCandidateFilter] = useState('')
 
   const updateModel = (index: number, patch: Partial<ModelDraft>) => {
     setDraft((current) => ({
@@ -357,6 +383,129 @@ const ProviderDialog = ({
       ...current,
       models: current.models.filter((_model, position) => position !== index),
     }))
+    setExpanded((current) =>
+      current === index ? null : current !== null && current > index ? current - 1 : current
+    )
+  }
+
+  const addModel = () => {
+    setFilter('')
+    setExpanded(draft.models.length)
+    setDraft((current) => ({ ...current, models: [...current.models, emptyModel()] }))
+  }
+
+  /** 拉取只生成候选列表，由用户勾选需要添加的模型。 */
+  const pullModels = async () => {
+    if (pulling) {
+      return
+    }
+    if (!draft.baseUrl.trim()) {
+      setPullError(t('providerBaseUrlRequired'))
+      return
+    }
+    if (!provider && !draft.apiKey.trim()) {
+      setPullError(t('providerApiKeyRequired'))
+      return
+    }
+    setPulling(true)
+    setPullError(null)
+    setPullNote(null)
+    try {
+      const response = await fetch('/api/v1/providers/models', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          providerId: provider?.id,
+          kind: draft.kind,
+          baseUrl: draft.baseUrl,
+          apiKey: draft.apiKey,
+          allowPrivateNetwork: draft.allowPrivateNetwork,
+        }),
+      })
+      if (!response.ok) {
+        throw new Error(await readError(response))
+      }
+      const body = (await response.json()) as {
+        models?: ProviderModel[]
+        truncated?: boolean
+        skipped?: number
+      }
+      const fetched = Array.isArray(body.models) ? body.models : []
+      if (fetched.length === 0) {
+        throw new Error(t('providerPullEmpty'))
+      }
+      setCandidates(fetched)
+      setSelected(new Set())
+      setCandidateFilter('')
+      setExpanded(null)
+      setFilter('')
+      setPullNote(
+        t(
+          body.truncated
+            ? 'providerPulledTruncated'
+            : body.skipped
+              ? 'providerPulledSkipped'
+              : 'providerPulled',
+          { count: fetched.length, skipped: body.skipped ?? 0 }
+        )
+      )
+    } catch (reason) {
+      setPullError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setPulling(false)
+    }
+  }
+
+  const toggleCandidate = (id: string) => {
+    setSelected((current) => {
+      const next = new Set(current)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      return next
+    })
+  }
+
+  const selectVisibleCandidates = () => {
+    setSelected((current) => {
+      const next = new Set(current)
+      for (const model of visibleCandidates) {
+        next.add(model.id)
+      }
+      return next
+    })
+  }
+
+  const clearCandidates = () => setSelected(new Set())
+
+  const cancelCandidates = () => {
+    setCandidates(null)
+    setSelected(new Set())
+    setCandidateFilter('')
+  }
+
+  const addSelected = () => {
+    if (!candidates) {
+      return
+    }
+    const chosen = candidates.filter((model) => selected.has(model.id))
+    const kept = draft.models.filter((model) => model.id.trim())
+    const existing = new Set(kept.map((model) => model.id.trim()))
+    const additions = chosen
+      .filter((model) => !existing.has(model.id))
+      .map(fetchedToDraft)
+    setDraft({ ...draft, models: [...kept, ...additions] })
+    setExpanded(null)
+    setFilter('')
+    setPullNote(
+      additions.length > 0
+        ? t('providerAddedSelected', { count: additions.length })
+        : t('providerAddedNone')
+    )
+    cancelCandidates()
   }
 
   const save = async () => {
@@ -389,6 +538,20 @@ const ProviderDialog = ({
     }
   }
 
+  const loweredFilter = filter.trim().toLowerCase()
+  const visibleModels = draft.models
+    .map((model, index) => ({ model, index }))
+    .filter(
+      ({ model }) =>
+        !loweredFilter || `${model.id} ${model.name}`.toLowerCase().includes(loweredFilter)
+    )
+  const loweredCandidateFilter = candidateFilter.trim().toLowerCase()
+  const visibleCandidates = (candidates ?? []).filter(
+    (model) =>
+      !loweredCandidateFilter ||
+      `${model.id} ${model.name}`.toLowerCase().includes(loweredCandidateFilter)
+  )
+
   return (
     <Modal
       title={provider ? t('providerEditTitle') : t('providerAddTitle')}
@@ -400,7 +563,12 @@ const ProviderDialog = ({
           <Button variant="outlined" size="m" onClick={onClose} disabled={busy}>
             {t('cancel')}
           </Button>
-          <Button variant="primary" size="m" onClick={() => void save()} disabled={busy}>
+          <Button
+            variant="primary"
+            size="m"
+            onClick={() => void save()}
+            disabled={busy || pulling || candidates !== null}
+          >
             {t(busy ? 'providerSaving' : 'save')}
           </Button>
         </>
@@ -469,19 +637,173 @@ const ProviderDialog = ({
         </label>
 
         <div className={styles.modelsHeader}>
-          <span>{t('providerModels')}</span>
-          <Button
-            variant="outlined"
-            size="s"
-            onClick={() => setDraft({ ...draft, models: [...draft.models, emptyModel()] })}
-          >
-            {t('providerAddModel')}
-          </Button>
+          <span>
+            {t('providerModels')}
+            {draft.models.length > 0 ? ` · ${draft.models.length}` : ''}
+          </span>
+          <div className={styles.modelsTools}>
+            <Button
+              variant="outlined"
+              size="s"
+              disabled={pulling}
+              onClick={() => void pullModels()}
+            >
+              {t(pulling ? 'providerPulling' : 'providerPullModels')}
+            </Button>
+            <Button variant="outlined" size="s" onClick={addModel}>
+              {t('providerAddModel')}
+            </Button>
+          </div>
         </div>
+        <p className={styles.hint}>{t('providerPullHint')}</p>
+        {pullError ? (
+          <p className={styles.error} role="alert">
+            {pullError}
+          </p>
+        ) : null}
+        {pullNote ? <p className={styles.pullNote}>{pullNote}</p> : null}
+        {candidates ? (
+          <div
+            className={styles.candidates}
+            role="group"
+            aria-label={t('providerCandidatesTitle')}
+          >
+            <div className={styles.candidatesHeader}>
+              <span className={styles.candidatesTitle}>{t('providerCandidatesTitle')}</span>
+              <div className={styles.modelsTools}>
+                <Button variant="outlined" size="s" onClick={selectVisibleCandidates}>
+                  {t('providerSelectAll')}
+                </Button>
+                <Button variant="outlined" size="s" onClick={clearCandidates}>
+                  {t('providerSelectNone')}
+                </Button>
+              </div>
+            </div>
+            <p className={styles.hint}>{t('providerCandidatesHint')}</p>
+            {candidates.length > 8 ? (
+              <input
+                className={styles.filterInput}
+                value={candidateFilter}
+                placeholder={t('providerFilterModels')}
+                aria-label={t('providerFilterModels')}
+                onChange={(event) => setCandidateFilter(event.target.value)}
+              />
+            ) : null}
+            <div className={styles.candidateList}>
+              {visibleCandidates.map((model) => {
+                const capabilities = [
+                  model.vision ? t('providerVision') : null,
+                  model.documents ? t('providerDocuments') : null,
+                  model.reasoning.some((level) => level !== 'off')
+                    ? t('providerThinking')
+                    : null,
+                  model.prefix ? t('providerPrefix') : null,
+                  model.search === 'none' ? t('providerSearchNone') : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+                return (
+                  <label key={model.id} className={styles.candidate}>
+                    <input
+                      type="checkbox"
+                      checked={selected.has(model.id)}
+                      onChange={() => toggleCandidate(model.id)}
+                    />
+                    <span className={styles.candidateMain}>
+                      <span className={styles.modelTitle}>{model.name}</span>
+                      <span className={styles.modelMeta}>
+                        {[
+                          model.id,
+                          `${formatTokens(String(model.contextWindow))} tokens`,
+                          capabilities,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </span>
+                  </label>
+                )
+              })}
+              {visibleCandidates.length === 0 ? (
+                <p className={styles.empty}>{t('providerFilterEmpty')}</p>
+              ) : null}
+            </div>
+            <div className={styles.candidatesFooter}>
+              <Button
+                variant="primary"
+                size="s"
+                disabled={selected.size === 0}
+                onClick={addSelected}
+              >
+                {t('providerAddSelected', { count: selected.size })}
+              </Button>
+              <Button variant="outlined" size="s" onClick={cancelCandidates}>
+                {t('cancel')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {draft.models.length > 6 ? (
+          <input
+            className={styles.filterInput}
+            value={filter}
+            placeholder={t('providerFilterModels')}
+            aria-label={t('providerFilterModels')}
+            onChange={(event) => setFilter(event.target.value)}
+          />
+        ) : null}
+        {draft.models.length === 0 ? (
+          <p className={styles.empty}>{t('providerNoModels')}</p>
+        ) : null}
+        {draft.models.length > 0 && visibleModels.length === 0 ? (
+          <p className={styles.empty}>{t('providerFilterEmpty')}</p>
+        ) : null}
 
         <div className={styles.modelList}>
-          {draft.models.map((model, index) => (
-            <div key={index} className={styles.modelRow}>
+          {visibleModels.map(({ model, index }) => {
+            const open = expanded === index
+            const capabilities = [
+              model.vision ? t('providerVision') : null,
+              model.documents ? t('providerDocuments') : null,
+              model.thinking ? t('providerThinking') : null,
+              model.prefix ? t('providerPrefix') : null,
+              model.search === 'none' ? t('providerSearchNone') : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+            return (
+              <div key={index} className={styles.modelRow}>
+                <button
+                  type="button"
+                  className={styles.modelSummary}
+                  aria-expanded={open}
+                  aria-label={t(open ? 'providerCollapseModel' : 'providerExpandModel', {
+                    name: model.name.trim() || model.id.trim() || t('providerModelUntitled'),
+                  })}
+                  onClick={() => setExpanded(open ? null : index)}
+                >
+                  <span className={styles.modelSummaryMain}>
+                    <span className={styles.modelTitle}>
+                      {model.name.trim() || model.id.trim() || t('providerModelUntitled')}
+                    </span>
+                    <span className={styles.modelMeta}>
+                      {[
+                        model.id.trim() || t('providerModelIdMissing'),
+                        `${formatTokens(model.contextWindow)} tokens`,
+                        capabilities,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </span>
+                  <span
+                    className={clsx(styles.modelChevron, open && styles.modelChevronOpen)}
+                  >
+                    <IconChevronDownOutline14 />
+                  </span>
+                </button>
+                {open ? (
+                  <div className={styles.modelDetails}>
               <div className={styles.modelGrid}>
                 <label className={styles.field}>
                   {t('providerModelId')}
@@ -574,8 +896,11 @@ const ProviderDialog = ({
                   onClick={() => removeModel(index)}
                 />
               </div>
-            </div>
-          ))}
+                  </div>
+                ) : null}
+              </div>
+            )
+          })}
         </div>
 
         {error ? (

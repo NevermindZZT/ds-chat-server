@@ -34,6 +34,7 @@ import { DEFAULT_MODEL, MODELS, contextWindowFor } from './models.js'
 import { createAdapter } from './adapters/index.js'
 import {
   deleteProvider,
+  fetchProviderModels,
   getProvider,
   listAvailableModels,
   listProviders,
@@ -286,6 +287,43 @@ app.get('/api/v1/models', async (request) => listAvailableModels(request.chatUse
 app.get('/api/v1/providers', async (request) => ({
   providers: await listProviders(request.chatUser.id),
 }))
+
+app.post('/api/v1/providers/models', async (request, reply) => {
+  const { providerId, kind } = request.body ?? {}
+  const stored =
+    typeof providerId === 'string' && providerId
+      ? await getProvider(request.chatUser.id, providerId)
+      : null
+  if (providerId && !stored) {
+    return errorResponse(reply, 404, 'Provider not found.')
+  }
+  const apiKey =
+    typeof request.body?.apiKey === 'string' && request.body.apiKey.trim()
+      ? request.body.apiKey.trim()
+      : stored?.apiKey
+  const baseUrl =
+    typeof request.body?.baseUrl === 'string' && request.body.baseUrl.trim()
+      ? request.body.baseUrl
+      : stored?.baseUrl
+  if (!apiKey) {
+    return errorResponse(reply, 400, 'Enter an API key first.')
+  }
+  try {
+    return await fetchProviderModels({
+      baseUrl,
+      kind: kind ?? stored?.kind,
+      apiKey,
+      allowPrivateNetwork:
+        request.body?.allowPrivateNetwork === true || stored?.allowPrivateNetwork === true,
+    })
+  } catch (error) {
+    return errorResponse(
+      reply,
+      400,
+      error instanceof Error ? error.message : 'Unable to load models from the provider.'
+    )
+  }
+})
 
 app.post('/api/v1/providers', async (request, reply) => {
   try {
