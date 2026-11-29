@@ -7,7 +7,7 @@ import {
   IconStopFill16,
 } from '../base/icons.js'
 import { setSearch, useSettings } from '../../services/settings.js'
-import { getModelInfo, normalizeEffort } from '../../services/models.js'
+import { getModelInfo, normalizeEffort, useModels } from '../../services/models.js'
 import { useIsMobile } from '../../app/viewport.js'
 import {
   sendMessage,
@@ -67,6 +67,9 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const model = sessionModel ?? defaultModel
   const effort = normalizeEffort(model, sessionEffort ?? defaultEffort)
   const modelInfo = getModelInfo(model)
+  const searchAvailable = useModels((state) => state.searchAvailable)
+  const searchEnabled =
+    modelInfo.search === 'server' || (modelInfo.search === 'client' && searchAvailable)
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
   const search = useSettings((state) => state.search)
@@ -95,12 +98,17 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     if (files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
       return
     }
-    // 不支持视觉的模型直接拒绝图片，避免发到服务端才报错
-    const accepted = modelInfo.vision
-      ? files
-      : files.filter((file) => !file.type.startsWith('image/'))
-    if (accepted.length < files.length) {
+    // 按模型能力过滤附件，避免发到服务端才报错
+    const accepted = files.filter((file) =>
+      file.type.startsWith('image/') ? modelInfo.vision : modelInfo.documents
+    )
+    if (!modelInfo.vision && files.some((file) => file.type.startsWith('image/'))) {
       showToast({ key: 'modelNoVision', type: 'error' })
+    } else if (
+      !modelInfo.documents &&
+      files.some((file) => !file.type.startsWith('image/'))
+    ) {
+      showToast({ key: 'modelNoDocuments', type: 'error' })
     }
     if (accepted.length === 0) {
       return
@@ -167,8 +175,13 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     ) {
       return
     }
-    if (getDraft(sessionId).attachments.some((item) => item.isImage) && !modelInfo.vision) {
+    const attachments = getDraft(sessionId).attachments
+    if (attachments.some((item) => item.isImage) && !modelInfo.vision) {
       showToast({ key: 'modelNoVision', type: 'error' })
+      return
+    }
+    if (attachments.some((item) => !item.isImage) && !modelInfo.documents) {
+      showToast({ key: 'modelNoDocuments', type: 'error' })
       return
     }
     // 文本与上传完成态由提交动作读取最新快照，不使用上一次渲染的草稿。
@@ -243,13 +256,16 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             onModelChange={(next) => setSessionModel(sessionId, next)}
             onEffortChange={(next) => setSessionEffort(sessionId, next)}
           />
-          <Tooltip content={t('deactivatedSearchTooltip')}>
+          <Tooltip
+            content={t(searchEnabled ? 'deactivatedSearchTooltip' : 'searchRequiresDeepSeek')}
+          >
             <button
               type="button"
-              className={clsx(styles.toggle, search && styles.selected)}
+              className={clsx(styles.toggle, searchEnabled && search && styles.selected)}
               aria-label={t('search')}
-              aria-pressed={search}
-              onClick={() => setSearch(!search)}
+              aria-pressed={searchEnabled && search}
+              disabled={!searchEnabled}
+              onClick={() => setSearch(!(searchEnabled && search))}
             >
               <IconGlobeLanguageOutline14 />
               <span className={styles.toggleLabel}>{t('search')}</span>

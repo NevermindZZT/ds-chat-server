@@ -47,13 +47,14 @@ Compose 默认只绑定本机回环地址。若要公网访问，应通过反向
 ## 功能
 
 - **Chat Demo 功能**：多会话、自动标题、编辑/重新生成/继续、消息分支、流式回答、思考过程展示、网页搜索、URL 阅读、引用、文件、内容安全、语音转写/朗读、Markdown/KaTeX/Mermaid、中英文、浅色/深色和响应式布局。
-- **模型与思考等级**：输入框左侧可选择 DeepSeek Flash（支持图片）或 DeepSeek V4 Pro，并单独选择关闭 / 低 / 高 / 最高四档思考等级。会话内切换只影响该会话；**设置 → 通用设置** 配置新会话默认值。所选模型不支持图片时会拒绝图片上传，历史图片也不会发给该模型。
+- **模型与思考等级**：输入框左侧可选择 DeepSeek Flash（支持图片）、DeepSeek V4 Pro，或自定义供应商提供的模型，并单独选择关闭 / 低 / 高 / 最高四档思考等级。会话内切换只影响该会话；**设置 → 通用设置** 配置新会话默认值。所选模型不支持图片时会拒绝图片上传，历史图片也不会发给该模型。
+- **模型服务**：在 **设置 → 模型服务** 接入 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 兼容服务。每个供应商保存加密 API Key、Base URL 和模型列表（上下文窗口、最大输出、图片/文档、思考等级、服务端搜索、续写）。模型在输入框里显示为 `provider/model`。默认只允许公网 HTTPS；仅在接入 Ollama、LM Studio 等自建网关时开启「允许本地/内网地址」。Chat Completions 不支持文档附件，assistant 前缀续写仅 Anthropic Messages 支持。
 - **服务端持久化**：账户、加密 API 凭证、会话及分支、上传文件原件、历史 ZIP 导入导出和性能指标。
 - **账号管理**：在 **设置 → 账号** 中修改管理员用户名和密码；首次登录仍会强制修改初始密码。密码至少 8 个字符。登录会话有效期 30 天，持续使用会自动续期。
 - **MCP**：在 **设置 → MCP** 配置 Streamable HTTP 或加入命令白名单的 stdio Server，测试工具发现并按需启用；新连接默认停用。stdio 命令必须在 `MCP_STDIO_ALLOWLIST` 中明确允许且程序已安装在容器内。
 - **Skills**：在 **设置 → Skills** 导入含一个或多个 `SKILL.md` 的文件夹。会话中使用 `/skill list` 查看、`/skill <名称>` 启用、`/skill -<名称>` 停用；只有启用的 Skill 会载入该会话模型上下文。
 - **上下文压缩**：在 **设置 → 通用设置** 配置自动触发比例、目标比例和保留的最近轮次；会话中使用 `/compact [指令]` 手动压缩。原始历史仍可查看，模型请求改用摘要和未压缩的新轮次。编辑或切换消息分支会使旧摘要失效。
-- **会话指标**：显示轮次、平均首字时间、平均输出 TPS、Token 总量、缓存命中率和最近一次上下文使用比例。上下文窗口默认按各模型的 1,000,000 Token 估算，可通过 `DEEPSEEK_CONTEXT_WINDOW` 或 `CONTEXT_WINDOW_<MODEL>` 调整。
+- **会话指标**：显示轮次、平均首字时间、平均输出 TPS、Token 总量、缓存命中率和最近一次上下文使用比例。上下文窗口按所选模型计算：DeepSeek 模型默认按 1,000,000 Token 估算，可通过 `DEEPSEEK_CONTEXT_WINDOW` 或 `CONTEXT_WINDOW_<MODEL>` 调整；自定义供应商使用设置中配置的窗口。
 - **跨站嵌入**：DSH 与 Chat Server 不同站、浏览器拦截第三方 Cookie 时，插件会申请短期浏览器 Token，让内嵌聊天仍能完成认证。
 - **DSH 插件**：`@nevermindzzt/dsh-chat-server` 在 DSH 左侧导航新增 **Chat** 入口，在 DSH 内打开 Chat Server 网站聊天页面，并提供“导入当前会话”操作。在插件设置页配置服务端地址和一次性配对码；同时注册 Chat Server 的 Skills Provider；不会向 DSH 添加模型供应商或 MCP 工具桥接。DSH 需要 MCP 请直接在 DSH 中配置，Chat Server 的 MCP 仅供网站聊天使用。
 
@@ -101,6 +102,7 @@ dsh plugin --profile web remove @local/dsh-chat-server
 
 - SQLite 保存账户、会话分支、设置和生成指标。附件原件保存在 `DATA_DIR`；本站附件 ID 与 DeepSeek `file_id` 分开保存。
 - 浏览器使用同源 HttpOnly Session Cookie；API Key 保存后不会再次返回浏览器。
+- 模型供应商的 API Key 使用 `APP_SECRET` 加密并按账号隔离，接口只返回是否已配置；保存时和每次请求前都会校验 Base URL，默认拒绝回环、内网、链路本地和云元数据地址，并拒绝供应商重定向。
 - `APP_SECRET` 用于加密凭证及签名会话 Cookie。未设置时随机密钥写入 `DATA_DIR`；请保护并备份数据卷。
 - 不要让不可信用户随意执行 stdio MCP 命令；仅将审核过的程序加入 `MCP_STDIO_ALLOWLIST`。
 - 导入历史 ZIP 会先校验再替换服务端历史。升级前先停止服务并备份数据卷。

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { ChatModel, ReasoningEffort } from './api/types.js'
 import type { TtsVoice } from './api/speech.js'
-import { DEFAULT_EFFORT, DEFAULT_MODEL, isChatModel, isReasoningEffort } from './models.js'
+import { DEFAULT_EFFORT, DEFAULT_MODEL, isModelReference, isReasoningEffort } from './models.js'
 import { normalizeLocation, type UserLocation } from './location.js'
 
 export type Locale = 'zh-CN' | 'en-US'
@@ -100,7 +100,7 @@ const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide'
 
 const initialModel = (): ChatModel => {
   const saved = read(KEYS.model)
-  return isChatModel(saved) ? saved : DEFAULT_MODEL
+  return isModelReference(saved) ? saved : DEFAULT_MODEL
 }
 
 /** 旧版只有深度思考开关：开过就迁移到「高」，否则关闭 */

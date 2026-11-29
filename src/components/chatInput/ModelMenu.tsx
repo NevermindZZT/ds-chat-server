@@ -2,7 +2,7 @@ import clsx from 'clsx'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChatModel, ReasoningEffort } from '../../services/api/types.js'
-import { EFFORT_LABEL_KEYS, getModelInfo, useModels } from '../../services/models.js'
+import { EFFORT_LABEL_KEYS, getModelInfo, groupModels, useModels } from '../../services/models.js'
 import { useTranslate } from '../../i18n/index.js'
 import { useAnchoredPosition, useDismiss } from '../base/anchored.js'
 import { IconCheckOutline16, IconChevronDownOutline14, IconModelOutline14 } from '../base/icons.js'
@@ -34,6 +34,7 @@ export const ModelMenu = ({
 }) => {
   const t = useTranslate()
   const models = useModels((state) => state.models)
+  const groups = groupModels(models)
   const [open, setOpen] = useState(false)
   const info = getModelInfo(model)
   // 输入框在底部，优先向上展开，空间不足时翻到下方；水平按视口收口
@@ -74,45 +75,64 @@ export const ModelMenu = ({
               aria-label={t('modelPickerTrigger')}
             >
               <div className={styles.sectionTitle}>{t('modelPickerModel')}</div>
-              <div role="radiogroup" aria-label={t('modelPickerModel')}>
-                {models.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={item.id === model}
-                    className={clsx(styles.model, item.id === model && styles.modelSelected)}
-                    onClick={() => onModelChange(item.id)}
+              {groups.map((group) => (
+                <div key={group.providerId} className={styles.group}>
+                  <div className={styles.groupTitle}>{group.providerName}</div>
+                  <div role="radiogroup" aria-label={group.providerName}>
+                    {group.models.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={item.id === model}
+                        className={clsx(styles.model, item.id === model && styles.modelSelected)}
+                        onClick={() => onModelChange(item.id)}
+                      >
+                        <span className={styles.modelText}>
+                          <span className={styles.modelName}>{item.name}</span>
+                          <span className={styles.modelDesc}>
+                            {item.descriptionKey
+                              ? t(item.descriptionKey)
+                              : [item.providerName, item.vision ? t('modelCapabilityVision') : null]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                          </span>
+                        </span>
+                        {item.id === model ? (
+                          <span className={styles.check}>
+                            <IconCheckOutline16 />
+                          </span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {info.reasoning.length > 1 ? (
+                <>
+                  <div className={styles.divider} />
+                  <div className={styles.sectionTitle}>{t('modelPickerEffort')}</div>
+                  <div
+                    role="radiogroup"
+                    aria-label={t('modelPickerEffort')}
+                    className={styles.efforts}
                   >
-                    <span className={styles.modelText}>
-                      <span className={styles.modelName}>{item.name}</span>
-                      <span className={styles.modelDesc}>{t(item.descriptionKey)}</span>
-                    </span>
-                    {item.id === model ? (
-                      <span className={styles.check}>
-                        <IconCheckOutline16 />
-                      </span>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-              <div className={styles.divider} />
-              <div className={styles.sectionTitle}>{t('modelPickerEffort')}</div>
-              <div role="radiogroup" aria-label={t('modelPickerEffort')} className={styles.efforts}>
-                {info.reasoning.map((level) => (
-                  <button
-                    key={level}
-                    type="button"
-                    role="radio"
-                    aria-checked={level === effort}
-                    className={clsx(styles.effort, level === effort && styles.effortSelected)}
-                    onClick={() => onEffortChange(level)}
-                  >
-                    {t(EFFORT_LABEL_KEYS[level])}
-                  </button>
-                ))}
-              </div>
-              <p className={styles.hint}>{t('reasoningEffortHint')}</p>
+                    {info.reasoning.map((level) => (
+                      <button
+                        key={level}
+                        type="button"
+                        role="radio"
+                        aria-checked={level === effort}
+                        className={clsx(styles.effort, level === effort && styles.effortSelected)}
+                        onClick={() => onEffortChange(level)}
+                      >
+                        {t(EFFORT_LABEL_KEYS[level])}
+                      </button>
+                    ))}
+                  </div>
+                  <p className={styles.hint}>{t('reasoningEffortHint')}</p>
+                </>
+              ) : null}
               <p className={styles.scope}>
                 {t(sessionScoped ? 'modelSessionScope' : 'modelDefaultScope')}
               </p>

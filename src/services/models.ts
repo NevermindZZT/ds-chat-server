@@ -2,17 +2,28 @@ import { create } from 'zustand'
 import type { ChatModel, ReasoningEffort } from './api/types.js'
 import type { TranslationKey } from '../i18n/index.js'
 
-/** 模型目录；服务端 `/api/v1/models` 为准，请求失败时回落到这里的默认值。 */
+export type ModelSearchMode = 'server' | 'client' | 'none'
+
+/** 模型目录；服务端 `/api/v1/models` 为准，请求失败时回落到内置 DeepSeek。 */
 export type ModelInfo = {
-  id: ChatModel
+  /** 内置 DeepSeek 为裸 ID；自定义供应商为 `provider/model` */
+  id: string
+  providerId: string
+  providerName: string
   name: string
-  /** 输入框胶囊里用的短名，避免挤占操作区 */
+  /** 输入框胶囊里的短名 */
   shortName: string
-  descriptionKey: TranslationKey
+  /** 内置模型的说明文案；自定义供应商显示供应商名 */
+  descriptionKey?: TranslationKey
   contextWindow: number
-  /** 是否支持图片输入 */
+  maxTokens: number
   vision: boolean
+  documents: boolean
   reasoning: ReasoningEffort[]
+  search: ModelSearchMode
+  /** 是否支持续写（assistant 前缀） */
+  prefix: boolean
+  builtin: boolean
 }
 
 const ALL_EFFORTS: ReasoningEffort[] = ['off', 'low', 'high', 'max']
@@ -20,21 +31,35 @@ const ALL_EFFORTS: ReasoningEffort[] = ['off', 'low', 'high', 'max']
 export const FALLBACK_MODELS: ModelInfo[] = [
   {
     id: 'deepseek-flash',
+    providerId: 'deepseek',
+    providerName: 'DeepSeek',
     name: 'DeepSeek Flash',
     shortName: 'Flash',
     descriptionKey: 'modelDescriptionFlash',
     contextWindow: 1_000_000,
+    maxTokens: 384_000,
     vision: true,
+    documents: true,
     reasoning: ALL_EFFORTS,
+    search: 'server',
+    prefix: true,
+    builtin: true,
   },
   {
     id: 'deepseek-v4-pro',
+    providerId: 'deepseek',
+    providerName: 'DeepSeek',
     name: 'DeepSeek V4 Pro',
     shortName: 'V4 Pro',
     descriptionKey: 'modelDescriptionV4Pro',
     contextWindow: 1_000_000,
+    maxTokens: 384_000,
     vision: false,
+    documents: true,
     reasoning: ALL_EFFORTS,
+    search: 'server',
+    prefix: true,
+    builtin: true,
   },
 ]
 
@@ -49,56 +74,78 @@ export const EFFORT_LABEL_KEYS: Record<ReasoningEffort, TranslationKey> = {
   max: 'effortMax',
 }
 
-export const isChatModel = (value: unknown): value is ChatModel =>
-  value === 'deepseek-flash' || value === 'deepseek-v4-pro'
-
 export const isReasoningEffort = (value: unknown): value is ReasoningEffort =>
   value === 'off' || value === 'low' || value === 'high' || value === 'max'
 
+/** 模型引用：允许 provider/model 与裸 ID，禁止空白和过长的字符串 */
+export const isModelReference = (value: unknown): value is ChatModel =>
+  typeof value === 'string' && /^[\w.:/-]{1,160}$/.test(value)
+
 type ModelsState = {
   models: ModelInfo[]
-  /** 已向服务端确认过（成功或失败），避免重复请求 */
+  /** 是否已向服务端确认过，避免重复请求 */
   loaded: boolean
+  /** 是否配置了 DeepSeek Key（联网/语音等扩展能力依赖它） */
+  searchAvailable: boolean
 }
 
 export const useModels = create<ModelsState>(() => ({
   models: FALLBACK_MODELS,
   loaded: false,
+  searchAvailable: false,
 }))
 
 let pending: Promise<void> | null = null
+
+const readSearch = (value: unknown): ModelSearchMode =>
+  value === 'server' || value === 'client' || value === 'none' ? value : 'none'
 
 const readModel = (value: unknown): ModelInfo | null => {
   if (typeof value !== 'object' || value === null) {
     return null
   }
   const item = value as Record<string, unknown>
-  if (!isChatModel(item.id) || typeof item.name !== 'string') {
+  if (!isModelReference(item.id)) {
     return null
   }
   const fallback = FALLBACK_MODELS.find((model) => model.id === item.id)
+  const name = typeof item.name === 'string' && item.name ? item.name : item.id
   return {
     id: item.id,
-    name: item.name,
-    shortName: fallback?.shortName ?? item.name,
-    descriptionKey: fallback?.descriptionKey ?? 'modelDescriptionFlash',
+    providerId:
+      typeof item.providerId === 'string' && item.providerId ? item.providerId : 'custom',
+    providerName:
+      typeof item.providerName === 'string' && item.providerName
+        ? item.providerName
+        : 'Provider',
+    name,
+    shortName: fallback?.shortName ?? name,
+    descriptionKey: fallback?.descriptionKey,
     contextWindow:
       typeof item.contextWindow === 'number' && item.contextWindow > 0
         ? item.contextWindow
         : (fallback?.contextWindow ?? 128_000),
+    maxTokens:
+      typeof item.maxTokens === 'number' && item.maxTokens > 0
+        ? item.maxTokens
+        : (fallback?.maxTokens ?? 8192),
     vision: item.vision === true,
+    documents: item.documents === true,
     reasoning: Array.isArray(item.reasoning)
       ? item.reasoning.filter(isReasoningEffort)
-      : (fallback?.reasoning ?? ALL_EFFORTS),
+      : (fallback?.reasoning ?? ['off']),
+    search: readSearch(item.search),
+    prefix: item.prefix === true,
+    builtin: item.builtin === true,
   }
 }
 
-/** 拉取模型目录；失败时保持内置默认值，不阻塞聊天。 */
-export const loadModels = (): Promise<void> => {
+/** 拉取模型目录；force 用于新增/修改供应商后刷新。 */
+export const loadModels = (force = false): Promise<void> => {
   if (pending) {
     return pending
   }
-  if (useModels.getState().loaded) {
+  if (!force && useModels.getState().loaded) {
     return Promise.resolve()
   }
   pending = (async () => {
@@ -107,13 +154,19 @@ export const loadModels = (): Promise<void> => {
       if (!response.ok) {
         return
       }
-      const body = (await response.json()) as { models?: unknown }
+      const body = (await response.json()) as {
+        models?: unknown
+        searchAvailable?: unknown
+      }
       if (!Array.isArray(body.models)) {
         return
       }
       const models = body.models.map(readModel).filter((model): model is ModelInfo => !!model)
       if (models.length > 0) {
-        useModels.setState({ models })
+        useModels.setState({
+          models,
+          searchAvailable: body.searchAvailable === true,
+        })
       }
     } catch {
       // 目录失败时使用内置默认值
@@ -131,10 +184,28 @@ export const getModelInfo = (id: ChatModel | null | undefined): ModelInfo =>
   FALLBACK_MODELS[0]
 
 /** 模型不支持的等级退回到关闭思考，保证请求参数始终合法。 */
-export const normalizeEffort = (model: ChatModel, effort: ReasoningEffort): ReasoningEffort => {
+export const normalizeEffort = (
+  model: ChatModel,
+  effort: ReasoningEffort
+): ReasoningEffort => {
   const levels = getModelInfo(model).reasoning
   if (levels.includes(effort)) {
     return effort
   }
   return levels.includes('off') ? 'off' : (levels[0] ?? 'off')
+}
+
+/** 按供应商分组，保持服务端返回顺序 */
+export const groupModels = (models: ModelInfo[]) => {
+  const groups = new Map<string, { providerId: string; providerName: string; models: ModelInfo[] }>()
+  for (const model of models) {
+    const group = groups.get(model.providerId) ?? {
+      providerId: model.providerId,
+      providerName: model.providerName,
+      models: [],
+    }
+    group.models.push(model)
+    groups.set(model.providerId, group)
+  }
+  return [...groups.values()]
 }

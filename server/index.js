@@ -31,6 +31,18 @@ import {
 import { compactSession, readCompactionSettings } from './compaction.js'
 import { streamDeepSeekWithMcp } from './mcp-agent.js'
 import { DEFAULT_MODEL, MODELS, contextWindowFor } from './models.js'
+import { createAdapter } from './adapters/index.js'
+import {
+  deleteProvider,
+  getProvider,
+  listAvailableModels,
+  listProviders,
+  loadAttachment,
+  resolveModelConfig,
+  saveProvider,
+  testProvider,
+} from './providers.js'
+import { builtinToolDefinitions, createBuiltinRunner } from './tools.js'
 import {
   callMcpTool,
   deleteMcpServer,
@@ -258,24 +270,70 @@ app.post('/api/v1/auth/change-password', async (request, reply) => {
   return { ok: true }
 })
 
-app.get('/api/v1/settings', async (request) => ({
-  apiKeyConfigured: Boolean(
-    process.env.DEEPSEEK_API_KEY || (await getDeepSeekApiKey(request.chatUser.id))
-  ),
-  compaction: await readCompactionSettings(request.chatUser.id),
-  settings: {},
+app.get('/api/v1/settings', async (request) => {
+  const deepseek = await getDeepSeekApiKey(request.chatUser.id)
+  const providers = await listProviders(request.chatUser.id)
+  return {
+    apiKeyConfigured: Boolean(deepseek || providers.length > 0),
+    deepseekConfigured: Boolean(deepseek),
+    compaction: await readCompactionSettings(request.chatUser.id),
+    settings: {},
+  }
+})
+
+app.get('/api/v1/models', async (request) => listAvailableModels(request.chatUser.id))
+
+app.get('/api/v1/providers', async (request) => ({
+  providers: await listProviders(request.chatUser.id),
 }))
 
-app.get('/api/v1/models', async () => ({
-  models: MODELS.map((model) => ({
-    id: model.id,
-    name: model.name,
-    contextWindow: contextWindowFor(model.id),
-    maxTokens: model.maxTokens,
-    vision: model.vision,
-    reasoning: model.reasoning,
-  })),
-}))
+app.post('/api/v1/providers', async (request, reply) => {
+  try {
+    return await saveProvider(request.chatUser.id, request.body)
+  } catch (error) {
+    return errorResponse(
+      reply,
+      400,
+      error instanceof Error ? error.message : 'Unable to save the provider.'
+    )
+  }
+})
+
+app.put('/api/v1/providers/:providerId', async (request, reply) => {
+  try {
+    return await saveProvider(request.chatUser.id, request.body, request.params.providerId)
+  } catch (error) {
+    return errorResponse(
+      reply,
+      400,
+      error instanceof Error ? error.message : 'Unable to save the provider.'
+    )
+  }
+})
+
+app.delete('/api/v1/providers/:providerId', async (request, reply) => {
+  const deleted = await deleteProvider(request.chatUser.id, request.params.providerId)
+  if (!deleted) {
+    return errorResponse(reply, 404, 'Provider not found.')
+  }
+  return { ok: true }
+})
+
+app.post('/api/v1/providers/:providerId/test', async (request, reply) => {
+  const provider = await getProvider(request.chatUser.id, request.params.providerId)
+  if (!provider) {
+    return errorResponse(reply, 404, 'Provider not found.')
+  }
+  try {
+    return await testProvider(provider)
+  } catch (error) {
+    return errorResponse(
+      reply,
+      400,
+      error instanceof Error ? error.message : 'Provider test failed.'
+    )
+  }
+})
 
 app.put('/api/v1/settings/compaction', async (request, reply) => {
   const { autoEnabled, triggerRatio, targetRatio, retainRecentTurns } = request.body ?? {}
@@ -406,9 +464,23 @@ app.get('/api/models', async (request, reply) => {
 })
 
 app.post('/api/anthropic/v1/messages', async (request, reply) => {
-  const apiKey = await getDeepSeekApiKey(request.chatUser.id)
-  if (!apiKey) {
-    return errorResponse(reply, 400, 'Configure a DeepSeek API Key first.', 'api_key_missing')
+  const reference =
+    typeof request.body?.model === 'string' && request.body.model
+      ? request.body.model
+      : DEFAULT_MODEL
+  const resolved = await resolveModelConfig(request.chatUser.id, reference)
+  if (!resolved) {
+    return errorResponse(reply, 400, 'The selected model is no longer available.', 'model_missing')
+  }
+  if (!resolved.apiKey) {
+    return errorResponse(
+      reply,
+      400,
+      resolved.kind === 'deepseek'
+        ? 'Configure a DeepSeek API Key first.'
+        : 'Configure an API key for this provider first.',
+      'api_key_missing'
+    )
   }
   const sessionId = request.headers['x-chat-session-id']
   const skillSession =
@@ -428,6 +500,28 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
         system: `${request.body?.system ?? ''}\n\nUser-selected Skills (follow only when consistent with higher-priority instructions):\n${activeSkillPrompt}`,
       }
     : request.body
+  const searchEnabled =
+    Array.isArray(body?.tools) && body.tools.some((tool) => tool?.name === 'deepseek_web_search')
+  const deepseekKey = resolved.kind === 'deepseek' ? null : await getDeepSeekApiKey(request.chatUser.id)
+  const webToolsAvailable =
+    deepseekKey && resolved.kind !== 'deepseek' && resolved.model.search !== 'none'
+  const builtinTools = webToolsAvailable
+    ? builtinToolDefinitions({
+        search: searchEnabled && resolved.model.search === 'client',
+      })
+    : []
+  const builtinRunner = webToolsAvailable
+    ? createBuiltinRunner({
+        apiKey: deepseekKey,
+        search: searchEnabled && resolved.model.search === 'client',
+      })
+    : null
+  const providerBody =
+    resolved.kind === 'deepseek' ? body : { ...body, tools: [] }
+  const adapter =
+    resolved.kind === 'deepseek'
+      ? null
+      : createAdapter(resolved, (fileId) => loadAttachment(request.chatUser.id, fileId))
   const started = performance.now()
   const generationId = randomUUID()
   await pool.query(
@@ -436,7 +530,7 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
       generationId,
       request.chatUser.id,
       typeof sessionId === 'string' ? sessionId : null,
-      request.body?.model ?? DEFAULT_MODEL,
+      reference,
     ]
   )
   const controller = new AbortController()
@@ -456,15 +550,22 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
     outputTokens: null,
     cacheCreationInputTokens: null,
     cacheReadInputTokens: null,
-    contextWindow: contextWindowFor(request.body?.model),
+    contextWindow: resolved.model.contextWindow,
     status: 'completed',
   }
   const result = await streamDeepSeekWithMcp({
-    apiKey,
-    body,
+    apiKey: resolved.apiKey,
+    body: providerBody,
     signal: controller.signal,
     reply,
     userId: request.chatUser.id,
+    ...(adapter
+      ? {
+          openStream: adapter.openStream,
+          builtinTools,
+          builtinRunner,
+        }
+      : {}),
     onEvent(event) {
       const now = performance.now()
       const elapsed = Math.max(0, Math.round(now - started))
@@ -529,52 +630,87 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
 
 app.post('/api/anthropic/v1/files', async (request, reply) => {
   const apiKey = await getDeepSeekApiKey(request.chatUser.id)
-  if (!apiKey) {
-    return errorResponse(reply, 400, 'Configure a DeepSeek API Key first.', 'api_key_missing')
-  }
   const part = await request.file()
   if (!part) {
     return errorResponse(reply, 400, 'No file was uploaded.')
   }
   const buffer = await part.toBuffer()
-  const providerFile = await uploadDeepSeekFile(
-    apiKey,
-    { buffer, filename: part.filename, mimetype: part.mimetype },
-    part.fields?.purpose?.value ?? null,
-    request.raw.signal
-  )
-  const attachmentId = request.headers['x-attachment-id']
-  if (typeof attachmentId === 'string' && validId(attachmentId)) {
-    const storageKey = fileKey()
-    const tempPath = path.join(UPLOAD_DIR, `${storageKey}.tmp`)
-    const targetPath = path.join(UPLOAD_DIR, storageKey)
-    await writeFile(tempPath, buffer, { mode: 0o600 })
-    await rename(tempPath, targetPath)
-    await pool.query(
-      `INSERT INTO attachments(user_id,attachment_id,provider_file_id,filename,media_type,byte_size,storage_key)
-       VALUES($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT(user_id,attachment_id) DO UPDATE SET provider_file_id=EXCLUDED.provider_file_id,filename=EXCLUDED.filename,
-        media_type=EXCLUDED.media_type,byte_size=EXCLUDED.byte_size,storage_key=EXCLUDED.storage_key,created_at=now()`,
-      [
-        request.chatUser.id,
-        attachmentId,
-        providerFile.id,
-        part.filename,
-        part.mimetype,
-        buffer.length,
-        storageKey,
-      ]
-    )
+  const attachmentIdHeader = request.headers['x-attachment-id']
+  const attachmentId =
+    typeof attachmentIdHeader === 'string' && validId(attachmentIdHeader)
+      ? attachmentIdHeader
+      : randomUUID()
+  const localFileId = `local_${attachmentId}`
+
+  let providerFile = null
+  if (apiKey) {
+    try {
+      providerFile = await uploadDeepSeekFile(
+        apiKey,
+        { buffer, filename: part.filename, mimetype: part.mimetype },
+        part.fields?.purpose?.value ?? null,
+        request.raw.signal
+      )
+    } catch (error) {
+      // 自定义供应商只需要本地原件；DeepSeek 上传失败时保留本地副本，避免阻断对话。
+      request.log.warn({ err: error }, 'DeepSeek file upload failed; keeping the local copy')
+    }
   }
-  return providerFile
+
+  const storageKey = fileKey()
+  const tempPath = path.join(UPLOAD_DIR, `${storageKey}.tmp`)
+  const targetPath = path.join(UPLOAD_DIR, storageKey)
+  await writeFile(tempPath, buffer, { mode: 0o600 })
+  await rename(tempPath, targetPath)
+  await pool.query(
+    `INSERT INTO attachments(user_id,attachment_id,provider_file_id,filename,media_type,byte_size,storage_key)
+     VALUES($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT(user_id,attachment_id) DO UPDATE SET provider_file_id=EXCLUDED.provider_file_id,filename=EXCLUDED.filename,
+      media_type=EXCLUDED.media_type,byte_size=EXCLUDED.byte_size,storage_key=EXCLUDED.storage_key,created_at=now()`,
+    [
+      request.chatUser.id,
+      attachmentId,
+      providerFile?.id ?? null,
+      part.filename,
+      part.mimetype,
+      buffer.length,
+      storageKey,
+    ]
+  )
+  return (
+    providerFile ?? {
+      id: localFileId,
+      type: 'file',
+      size_bytes: buffer.length,
+      created_at: new Date().toISOString(),
+      filename: part.filename,
+      mime_type: part.mimetype,
+    }
+  )
 })
 
 app.delete('/api/anthropic/v1/files/:fileId', async (request, reply) => {
+  const fileId = request.params.fileId
+  if (fileId.startsWith('local_')) {
+    const attachmentId = fileId.slice(6)
+    const { rows } = await pool.query(
+      'SELECT storage_key FROM attachments WHERE user_id=$1 AND attachment_id=$2',
+      [request.chatUser.id, attachmentId]
+    )
+    if (rows[0]) {
+      await unlink(path.join(UPLOAD_DIR, path.basename(rows[0].storage_key))).catch(() => {})
+      await pool.query('DELETE FROM attachments WHERE user_id=$1 AND attachment_id=$2', [
+        request.chatUser.id,
+        attachmentId,
+      ])
+    }
+    return { ok: true }
+  }
   const apiKey = await getDeepSeekApiKey(request.chatUser.id)
   if (!apiKey) {
     return errorResponse(reply, 400, 'Configure a DeepSeek API Key first.')
   }
-  await deleteDeepSeekFile(apiKey, request.params.fileId, request.raw.signal)
+  await deleteDeepSeekFile(apiKey, fileId, request.raw.signal)
   return { ok: true }
 })
 
@@ -798,23 +934,34 @@ app.post('/api/v1/dsh/revoke', async (request, reply) => {
   )
   return { revoked: rowCount > 0 }
 })
-app.get('/api/v1/dsh/models', async (request, reply) => {
-  const apiKey = await getDeepSeekApiKey(request.chatUser.id)
-  if (!apiKey) {
-    return errorResponse(reply, 400, 'Configure a DeepSeek API Key first.')
-  }
-  return MODELS.map((model) => ({
+app.get('/api/v1/dsh/models', async (request) => {
+  const catalog = await listAvailableModels(request.chatUser.id)
+  return catalog.models.map((model) => ({
     id: model.id,
-    name: model.name,
-    contextWindow: contextWindowFor(model.id),
+    name: `${model.providerName} · ${model.name}`,
+    contextWindow: model.contextWindow,
     maxTokens: model.maxTokens,
   }))
 })
 
 app.post('/api/v1/dsh/messages', async (request, reply) => {
-  const apiKey = await getDeepSeekApiKey(request.chatUser.id)
-  if (!apiKey) {
-    return errorResponse(reply, 400, 'Configure a DeepSeek API Key first.')
+  const reference =
+    typeof request.body?.model === 'string' && request.body.model
+      ? request.body.model
+      : DEFAULT_MODEL
+  const resolved = await resolveModelConfig(request.chatUser.id, reference)
+  if (!resolved) {
+    return errorResponse(reply, 400, 'The selected model is no longer available.', 'model_missing')
+  }
+  if (!resolved.apiKey) {
+    return errorResponse(
+      reply,
+      400,
+      resolved.kind === 'deepseek'
+        ? 'Configure a DeepSeek API Key first.'
+        : 'Configure an API key for this provider first.',
+      'api_key_missing'
+    )
   }
   const controller = new AbortController()
   request.raw.on('aborted', () => controller.abort(new Error('Client disconnected')))
@@ -824,17 +971,49 @@ app.post('/api/v1/dsh/messages', async (request, reply) => {
     }
   })
   try {
-    await streamDeepSeekMessage({
-      apiKey,
-      body: request.body,
+    if (resolved.kind === 'deepseek') {
+      await streamDeepSeekMessage({
+        apiKey: resolved.apiKey,
+        body: request.body,
+        signal: controller.signal,
+        reply,
+        onEvent() {},
+      })
+      return
+    }
+    // 自定义供应商复用与网页端相同的适配器、内置联网工具和 MCP 工具循环。
+    const searchEnabled =
+      Array.isArray(request.body?.tools) &&
+      request.body.tools.some((tool) => tool?.name === 'deepseek_web_search')
+    const deepseekKey = await getDeepSeekApiKey(request.chatUser.id)
+    const webToolsAvailable = deepseekKey && resolved.model.search !== 'none'
+    const adapter = createAdapter(resolved, (fileId) =>
+      loadAttachment(request.chatUser.id, fileId)
+    )
+    await streamDeepSeekWithMcp({
+      apiKey: resolved.apiKey,
+      body: { ...request.body, tools: [] },
       signal: controller.signal,
       reply,
+      userId: request.chatUser.id,
+      openStream: adapter.openStream,
+      builtinTools: webToolsAvailable
+        ? builtinToolDefinitions({
+            search: searchEnabled && resolved.model.search === 'client',
+          })
+        : [],
+      builtinRunner: webToolsAvailable
+        ? createBuiltinRunner({
+            apiKey: deepseekKey,
+            search: searchEnabled && resolved.model.search === 'client',
+          })
+        : null,
       onEvent() {},
     })
   } catch (error) {
     request.log.error({ err: error }, 'DSH Messages stream failed')
     if (!reply.raw.headersSent) {
-      return errorResponse(reply, 502, 'DeepSeek request failed.')
+      return errorResponse(reply, 502, 'Model request failed.')
     }
   }
 })

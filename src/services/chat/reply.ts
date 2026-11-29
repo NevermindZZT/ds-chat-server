@@ -6,6 +6,7 @@ import type {
   OutputBlockStart,
   TextBlockParam,
 } from '../api/types.js'
+import { getModelInfo } from '../models.js'
 import type {
   AssistantMessage,
   FileAttachment,
@@ -175,6 +176,7 @@ export const getReplyText = (reply: AssistantMessage) =>
 export const canContinueReply = (reply: AssistantMessage): boolean => {
   if (
     !reply.prefix ||
+    (reply.model !== null && !getModelInfo(reply.model).prefix) ||
     reply.stopReason === 'refusal' ||
     reply.stopReason === 'tool_use' ||
     reply.blocks.some(

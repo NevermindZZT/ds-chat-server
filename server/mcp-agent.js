@@ -1,10 +1,10 @@
-import { streamDeepSeekMessage } from './deepseek.js'
 import { callMcpTool, listMcpTools } from './mcp.js'
 
 const API_ORIGIN = 'https://api.deepseek.com'
 const FILES_BETA = 'files-api-2025-04-14'
 const MAX_TOOL_ROUNDS = 8
 const MAX_TOOL_ERROR_CHARS = 4_000
+const MAX_TOOL_RESULT_CHARS = 60_000
 const MAX_ERROR_EVENT_CHARS = 8_192
 const MCP_ACTIVITY_INDEX_START = 1_000_000
 const IMAGE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
@@ -427,15 +427,15 @@ async function sendStreamError(reply, message, signal) {
 }
 
 async function streamOneRound({
-  apiKey,
+  openStream,
   body,
   signal,
   reply,
   onEvent,
   startBrowserStream,
-  includeMcpTools,
+  includeTools,
 }) {
-  const opened = await openDeepSeekStream(apiKey, body, signal)
+  const opened = await openStream(body, signal)
   if (opened.error) {
     return { error: opened.error }
   }
@@ -584,38 +584,67 @@ async function streamOneRound({
       toolUseRound: true,
       assistantContent: blocks,
       toolUses: roundToolUses,
-      includeMcpTools,
+      includeTools,
     }
   }
 
   return { completed: true, stopReason }
 }
 
-async function runToolCalls({ userId, toolUses, qualifiedNames, signal, mayExecute }) {
+async function runToolCalls({
+  userId,
+  toolUses,
+  qualifiedNames,
+  builtinByName,
+  builtinRunner,
+  signal,
+  mayExecute,
+}) {
   const results = []
   for (const toolUse of toolUses) {
     if (toolUse.inputError) {
-      results.push(toolErrorResult(toolUse, toolUse.inputError))
+      results.push({ ...toolErrorResult(toolUse, toolUse.inputError), error: toolUse.inputError })
+      continue
+    }
+
+    const builtin = builtinByName?.get(toolUse.block.name)
+    if (builtin) {
+      if (!mayExecute) {
+        const message = `The maximum of ${MAX_TOOL_ROUNDS} tool rounds was reached. No additional tool was executed.`
+        results.push({ ...toolErrorResult(toolUse, message), error: message })
+        continue
+      }
+      if (signal?.aborted) {
+        throw signal.reason ?? new Error('Tool call aborted.')
+      }
+      try {
+        const output = await builtinRunner(toolUse.block.name, toolUse.block.input ?? {}, signal)
+        if (!output || typeof output.text !== 'string') {
+          throw new Error('The built-in tool returned no content.')
+        }
+        results.push({
+          type: 'tool_result',
+          tool_use_id: toolUse.block.id,
+          content: [{ type: 'text', text: output.text.slice(0, MAX_TOOL_RESULT_CHARS) }],
+          display: output.display,
+        })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'The built-in tool failed.'
+        results.push({ ...toolErrorResult(toolUse, message), error: message })
+      }
       continue
     }
 
     const qualifiedName = qualifiedNames.get(toolUse.block.name)
     if (!qualifiedName) {
-      results.push(
-        toolErrorResult(
-          toolUse,
-          'This MCP tool is not enabled or is not available for this request. No tool was executed.'
-        )
-      )
+      const message =
+        'This tool is not enabled or is not available for this request. No tool was executed.'
+      results.push({ ...toolErrorResult(toolUse, message), error: message })
       continue
     }
     if (!mayExecute) {
-      results.push(
-        toolErrorResult(
-          toolUse,
-          `The maximum of ${MAX_TOOL_ROUNDS} MCP tool rounds was reached. No additional tool was executed.`
-        )
-      )
+      const message = `The maximum of ${MAX_TOOL_ROUNDS} tool rounds was reached. No additional tool was executed.`
+      results.push({ ...toolErrorResult(toolUse, message), error: message })
       continue
     }
     if (signal?.aborted) {
@@ -626,54 +655,131 @@ async function runToolCalls({ userId, toolUses, qualifiedNames, signal, mayExecu
       const result = await callMcpTool(userId, qualifiedName, toolUse.block.input, signal)
       results.push(toolResultBlock(toolUse, result))
     } catch (error) {
-      results.push(
-        toolErrorResult(
-          toolUse,
-          error instanceof Error ? error.message : 'The MCP tool call failed.'
-        )
-      )
+      const message = error instanceof Error ? error.message : 'The MCP tool call failed.'
+      results.push({ ...toolErrorResult(toolUse, message), error: message })
     }
   }
   return results
 }
 
-async function writeMcpActivityBlocks({
+const writeActivityBlock = (reply, index, contentBlock, signal) =>
+  writeSseFrame(
+    reply.raw,
+    'message',
+    { type: 'content_block_start', index, content_block: contentBlock },
+    signal
+  ).then(() =>
+    writeSseFrame(reply.raw, 'message', { type: 'content_block_stop', index }, signal)
+  )
+
+/**
+ * 把内置联网工具与 MCP 工具的执行结果显示给浏览器：
+ * 内置工具合成 DeepSeek 的 server_tool_use / web_search_tool_result / web_fetch_tool_result 块，
+ * 复用现有的来源卡片与历史展示，不影响模型上下文。
+ */
+async function writeToolActivityBlocks({
   reply,
   toolUses,
   toolResults,
   qualifiedNames,
   tools,
+  builtinByName,
   signal,
   firstIndex,
 }) {
   const byQualifiedName = new Map(tools.map((tool) => [tool.qualifiedName, tool]))
-  for (let index = 0; index < toolUses.length; index += 1) {
-    const toolUse = toolUses[index]
+  let index = firstIndex
+  for (let position = 0; position < toolUses.length; position += 1) {
+    const toolUse = toolUses[position]
+    const result = toolResults[position]
+    const builtin = builtinByName?.get(toolUse.block.name)
+    if (builtin) {
+      const input = toolUse.block.input ?? {}
+      if (toolUse.block.name === 'web_search') {
+        const queries = typeof input.query === 'string' && input.query ? [input.query] : []
+        await writeActivityBlock(
+          reply,
+          index++,
+          {
+            type: 'server_tool_use',
+            id: toolUse.block.id,
+            name: 'deepseek_web_search',
+            input: { action: 'search', queries },
+            caller: { type: 'direct' },
+            kind: 'search',
+          },
+          signal
+        )
+        const content = result?.error
+          ? [{ type: 'web_search_tool_result_error', error_code: 'unavailable' }]
+          : (result?.display?.results ?? []).map((item) => ({
+              type: 'web_search_result',
+              title: item.title ?? '',
+              url: item.url ?? '',
+              snippet: item.snippet ?? '',
+              site_name: item.site_name ?? null,
+              site_icon: item.site_icon ?? null,
+              page_age: item.page_age ?? null,
+              encrypted_content: '',
+            }))
+        await writeActivityBlock(
+          reply,
+          index++,
+          { type: 'web_search_tool_result', tool_use_id: toolUse.block.id, content, kind: 'search' },
+          signal
+        )
+      } else {
+        await writeActivityBlock(
+          reply,
+          index++,
+          {
+            type: 'server_tool_use',
+            id: toolUse.block.id,
+            name: 'deepseek_read_url',
+            input: { action: 'read_link', url: input.url },
+            caller: { type: 'direct' },
+            kind: 'read_link',
+          },
+          signal
+        )
+        const content = result?.error
+          ? { type: 'web_fetch_tool_result_error', error_code: 'unavailable' }
+          : {
+              type: 'web_fetch_result',
+              url: result?.display?.url ?? input.url,
+              content: {
+                type: 'document',
+                source: { type: 'text', media_type: 'text/plain', data: '' },
+                title: result?.display?.title ?? null,
+              },
+              published_at: null,
+            }
+        await writeActivityBlock(
+          reply,
+          index++,
+          { type: 'web_fetch_tool_result', tool_use_id: toolUse.block.id, content, kind: 'read_link' },
+          signal
+        )
+      }
+      continue
+    }
+
     const qualifiedName = qualifiedNames.get(toolUse.block.name)
     const metadata = qualifiedName ? byQualifiedName.get(qualifiedName) : undefined
-    await writeSseFrame(
-      reply.raw,
-      'message',
+    await writeActivityBlock(
+      reply,
+      index++,
       {
-        type: 'content_block_start',
-        index: firstIndex + index,
-        content_block: {
-          type: 'mcp_tool_activity',
-          id: toolUse.block.id,
-          serverName: metadata?.serverName ?? metadata?.serverId ?? 'MCP server',
-          toolName: metadata?.name ?? qualifiedName ?? toolUse.block.name,
-          status: toolResults[index]?.is_error === true ? 'error' : 'done',
-        },
+        type: 'mcp_tool_activity',
+        id: toolUse.block.id,
+        serverName: metadata?.serverName ?? metadata?.serverId ?? 'MCP server',
+        toolName: metadata?.name ?? qualifiedName ?? toolUse.block.name,
+        status: result?.is_error === true ? 'error' : 'done',
       },
       signal
     )
-    await writeSseFrame(
-      reply.raw,
-      'message',
-      { type: 'content_block_stop', index: firstIndex + index },
-      signal
-    )
   }
+  return index
 }
 
 /**
@@ -693,10 +799,22 @@ async function writeMcpActivityBlocks({
  * @param {(event: object) => void} [options.onEvent] - Best-effort callback for every parsed DeepSeek SSE event, including internal tool rounds.
  * @returns {Promise<{status: 'completed' | 'aborted' | 'error'}>}
  */
-export async function streamDeepSeekWithMcp({ apiKey, body, signal, reply, userId, onEvent }) {
+export async function streamDeepSeekWithMcp({
+  apiKey,
+  body,
+  signal,
+  reply,
+  userId,
+  onEvent,
+  openStream,
+  builtinTools = [],
+  builtinRunner = null,
+}) {
   if (signal?.aborted) {
     return { status: 'aborted' }
   }
+
+  const open = openStream ?? ((requestBody, requestSignal) => openDeepSeekStream(apiKey, requestBody, requestSignal))
 
   let mcpTools
   try {
@@ -719,21 +837,26 @@ export async function streamDeepSeekWithMcp({ apiKey, body, signal, reply, userI
     return { status: 'aborted' }
   }
 
-  if (!Array.isArray(mcpTools) || mcpTools.length === 0) {
-    return streamDeepSeekMessage({ apiKey, body, signal, reply, onEvent })
-  }
-
   const originalTools = Array.isArray(body?.tools) ? body.tools : []
-  const { apiTools, qualifiedNames } = makeMcpToolBindings(mcpTools, originalTools)
-  if (apiTools.length === 0) {
-    return streamDeepSeekMessage({ apiKey, body, signal, reply, onEvent })
-  }
+  const builtinApiTools = builtinTools.map((tool) => ({
+    name: tool.name,
+    description: typeof tool.description === 'string' ? tool.description : '',
+    input_schema: isPlainObject(tool.input_schema)
+      ? tool.input_schema
+      : { type: 'object', properties: {} },
+  }))
+  const { apiTools, qualifiedNames } = makeMcpToolBindings(mcpTools ?? [], [
+    ...originalTools,
+    ...builtinApiTools,
+  ])
+  const builtinByName = new Map(builtinTools.map((tool) => [tool.name, tool]))
+  const addedTools = [...apiTools, ...builtinApiTools]
 
   const baseMessages = Array.isArray(body?.messages) ? body.messages : []
   const messages = [...baseMessages]
   let toolRounds = 0
   let recoveryAfterLimitUsed = false
-  let includeMcpTools = true
+  let includeTools = true
   let streamStarted = false
   let activityIndex = MCP_ACTIVITY_INDEX_START
 
@@ -748,19 +871,19 @@ export async function streamDeepSeekWithMcp({ apiKey, body, signal, reply, userI
     const requestBody = {
       ...body,
       messages,
-      tools: includeMcpTools ? [...originalTools, ...apiTools] : originalTools,
+      tools: includeTools ? [...originalTools, ...addedTools] : originalTools,
       stream: true,
     }
 
     let round
     try {
       round = await streamOneRound({
-        apiKey,
+        openStream: open,
         body: requestBody,
         signal,
         reply,
         onEvent,
-        includeMcpTools,
+        includeTools,
         startBrowserStream: () => {
           if (streamStarted) {
             return false
@@ -779,15 +902,15 @@ export async function streamDeepSeekWithMcp({ apiKey, body, signal, reply, userI
       if (streamStarted) {
         await sendStreamError(
           reply,
-          error instanceof Error ? error.message : 'DeepSeek request failed.',
+          error instanceof Error ? error.message : 'Model request failed.',
           signal
         )
       } else {
         await sendPreStreamError(
           reply,
           502,
-          error instanceof Error ? error.message : 'DeepSeek request failed.',
-          'deepseek_request_failed'
+          error instanceof Error ? error.message : 'Model request failed.',
+          'model_request_failed'
         )
       }
       return { status: 'error' }
@@ -801,7 +924,7 @@ export async function streamDeepSeekWithMcp({ apiKey, body, signal, reply, userI
           reply,
           round.error.status,
           round.error.message,
-          'deepseek_request_failed'
+          'model_request_failed'
         )
       }
       return { status: 'error' }
@@ -816,13 +939,15 @@ export async function streamDeepSeekWithMcp({ apiKey, body, signal, reply, userI
 
     messages.push({ role: 'assistant', content: round.assistantContent })
     toolRounds += 1
-    const mayExecute = toolRounds <= MAX_TOOL_ROUNDS && includeMcpTools
+    const mayExecute = toolRounds <= MAX_TOOL_ROUNDS && includeTools
     let toolResults
     try {
       toolResults = await runToolCalls({
         userId,
         toolUses: round.toolUses,
         qualifiedNames,
+        builtinByName,
+        builtinRunner,
         signal,
         mayExecute,
       })
@@ -836,30 +961,30 @@ export async function streamDeepSeekWithMcp({ apiKey, body, signal, reply, userI
       toolResults = round.toolUses.map((toolUse) =>
         toolErrorResult(
           toolUse,
-          error instanceof Error ? error.message : 'The MCP tool call failed.'
+          error instanceof Error ? error.message : 'The tool call failed.'
         )
       )
     }
-    await writeMcpActivityBlocks({
+    activityIndex = await writeToolActivityBlocks({
       reply,
       toolUses: round.toolUses,
       toolResults,
       qualifiedNames,
-      tools: mcpTools,
+      tools: mcpTools ?? [],
+      builtinByName,
       signal,
       firstIndex: activityIndex,
     })
-    activityIndex += round.toolUses.length
     messages.push({ role: 'user', content: toolResults })
 
     if (toolRounds >= MAX_TOOL_ROUNDS) {
-      includeMcpTools = false
+      includeTools = false
     }
-    if (!includeMcpTools && !mayExecute) {
+    if (!includeTools && !mayExecute) {
       // One bounded recovery request lets the model explain tool failures/limits. It cannot
-      // execute more MCP tools; if it asks again, return an error rather than inventing content.
+      // execute more tools; if it asks again, return an error rather than inventing content.
       if (recoveryAfterLimitUsed) {
-        await sendStreamError(reply, 'MCP tool round limit reached before a final answer.', signal)
+        await sendStreamError(reply, 'Tool round limit reached before a final answer.', signal)
         return { status: 'error' }
       }
       recoveryAfterLimitUsed = true

@@ -39,6 +39,18 @@
   color: var(--dsw-alias-label-caption);
 }
 
+.group {
+  display: grid;
+  gap: 2px;
+}
+
+.groupTitle {
+  padding: 4px 10px 2px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
 .model {
   display: flex;
   align-items: center;

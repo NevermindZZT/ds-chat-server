@@ -4,7 +4,8 @@
  * 声明 deepseek_web_search / deepseek_read_url 或设置 safety_check.level 为 high 时进入扩展模式。
  */
 
-export type ChatModel = 'deepseek-flash' | 'deepseek-v4-pro'
+/** 模型引用：内置 DeepSeek 为裸 ID，自定义供应商为 `provider/model` */
+export type ChatModel = string
 
 /** 思考等级；off 关闭思考，其余对应服务的推理强度 */
 export type ReasoningEffort = 'off' | 'low' | 'high' | 'max'

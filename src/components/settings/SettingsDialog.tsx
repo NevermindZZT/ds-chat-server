@@ -12,6 +12,7 @@ import {
   IconFollowsystemOutline16,
   IconLightOutline16,
   IconLoadingOutline16,
+  IconServerOutline16,
   IconSettingsOutline16,
   IconUploadOutline14,
 } from '../base/icons.js'
@@ -50,6 +51,7 @@ import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
 import { AccountSetting } from './AccountSetting.js'
 import { ContextCompactionSetting } from './ContextCompactionSetting.js'
 import { ExtensionsSetting } from './ExtensionsSetting.js'
+import { ProvidersSetting } from './ProvidersSetting.js'
 import { closeSettings, useSettingsDialog, type SettingsSection } from './settingsDialogState.js'
 import styles from './Settings.module.css'
 
@@ -70,6 +72,11 @@ const sections: { value: SettingsSection; label: TranslationKey; icon: ReactNode
     icon: <IconSettingsOutline16 />,
   },
   { value: 'account', label: 'account', icon: <IconUserOutline16 /> },
+  {
+    value: 'providers',
+    label: 'modelProviders',
+    icon: <IconServerOutline16 />,
+  },
   { value: 'data', label: 'settingDialogAsideDataOptionLabel', icon: <IconDataOutline16 /> },
   { value: 'mcp', label: 'mcpServers', icon: <IconMcpOutline16 /> },
   { value: 'skills', label: 'skills', icon: <IconSkillOutline16 /> },
@@ -132,6 +139,8 @@ const SettingsContent = ({
             </>
           ) : section === 'account' ? (
             <AccountSetting />
+          ) : section === 'providers' ? (
+            <ProvidersSetting />
           ) : section === 'mcp' || section === 'skills' || section === 'dsh' ? (
             <ExtensionsSetting section={section} />
           ) : (
@@ -340,7 +349,10 @@ const ModelSetting = () => {
           <Select
             ariaLabel={t('settingsModel')}
             value={model}
-            options={models.map((item) => ({ value: item.id, label: item.name }))}
+            options={models.map((item) => ({
+              value: item.id,
+              label: item.builtin ? item.name : `${item.providerName} · ${item.name}`,
+            }))}
             onChange={(next) => {
               setModel(next)
               setEffort(normalizeEffort(next, effort))

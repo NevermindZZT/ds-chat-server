@@ -67,6 +67,18 @@ export const IconDarkOutline16 = () => (
   </svg>
 )
 
+export const IconServerOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M4.6 12.5h6.8a3.1 3.1 0 0 0 .45-6.17A4.6 4.6 0 0 0 3.3 7.1 2.7 2.7 0 0 0 4.6 12.5Z"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
+    />
+    <path d="M5.2 15h5.6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+  </svg>
+)
+
 export const IconDataOutline16 = () => (
   <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path

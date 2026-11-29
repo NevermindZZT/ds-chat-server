@@ -142,6 +142,19 @@ export async function initializeDatabase() {
       status TEXT NOT NULL DEFAULT 'running'
     );
     CREATE INDEX IF NOT EXISTS generations_session_idx ON generations(user_id, session_id, started_at DESC);
+    CREATE TABLE IF NOT EXISTS model_providers (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      provider_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      base_url TEXT NOT NULL,
+      encrypted_api_key TEXT NOT NULL,
+      allow_private_network INTEGER NOT NULL DEFAULT 0,
+      models TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      PRIMARY KEY (user_id, provider_id)
+    );
     CREATE TABLE IF NOT EXISTS mcp_servers (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       server_id TEXT NOT NULL,
