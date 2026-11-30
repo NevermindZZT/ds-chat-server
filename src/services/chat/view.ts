@@ -37,11 +37,15 @@ export const isDeepSearchKind = (kind: ServerToolKind) =>
 export const isImageSearchKind = (kind: ServerToolKind) =>
   kind === 'image_search' || kind === 'deep_image_search'
 
+export type SearchBackend = 'deepseek' | 'tavily'
+
 export type SearchStep = {
   type: 'search'
   /** 该步骤首次调用的 ID，空查询的图搜也有稳定标识 */
   key: string
   kind: ServerToolKind
+  /** 实际执行搜索的后端；原生 DeepSeek 结果没有标记，按 DeepSeek 处理 */
+  backend: SearchBackend
   queries: string[]
   results: Source[]
   status: ToolStatus
@@ -165,9 +169,42 @@ class SourceRegistry {
  * 文本块拼成一份 markdown：服务端在挂过引用的块之后另起新块，引用位置即块尾。
  * 引用之后的空白（含换行）仍留在被引用的块里，所以 [citation:N] 插在块尾空白之前。
  */
+type NumberedSource = { url: string; title: string | null; pageAge: string | null }
+
+/**
+ * 把模型按工具说明写出的 [n] 映射为来源引用。
+ * 代码块与行内代码中的 [n] 保持原样，避免误伤示例代码。
+ */
+const applyNumberedCitations = (
+  markdown: string,
+  numberedSources: NumberedSource[],
+  registry: SourceRegistry
+) => {
+  if (numberedSources.length === 0 || !markdown.includes('[')) {
+    return markdown
+  }
+  return markdown
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/g)
+    .map((part, index) => {
+      if (index % 2 === 1) {
+        return part
+      }
+      return part.replace(/\[(\d{1,3})\](?!\()/g, (match, digits) => {
+        const numbered = numberedSources[Number(digits) - 1]
+        if (!numbered) {
+          return match
+        }
+        const source = registry.add(numbered.url, numbered.title, numbered.pageAge)
+        return source ? `[citation:${source.index}]` : match
+      })
+    })
+    .join('')
+}
+
 const joinTextBlocks = (
   blocks: { text: string; citations?: TextCitation[] }[],
-  registry: SourceRegistry
+  registry: SourceRegistry,
+  numberedSources: NumberedSource[]
 ) => {
   let markdown = ''
   let text = ''
@@ -181,7 +218,7 @@ const joinTextBlocks = (
       }
     }
     const body = indexes.size > 0 ? block.text.trimEnd() : block.text
-    markdown += body
+    markdown += applyNumberedCitations(body, numberedSources, registry)
     for (const index of indexes) {
       markdown += `[citation:${index}]`
     }
@@ -199,6 +236,7 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
   }
 
   const registry = new SourceRegistry()
+  const numberedSources: NumberedSource[] = []
   const searchResults: Source[] = []
   const steps: Step[] = []
   const mergedSearch = new Map<ServerToolKind, SearchStep>()
@@ -212,8 +250,16 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
     }
     const result = results.get(block.id)
     if (result?.type === 'web_search_tool_result') {
+      const numbered = (result as { numbered?: boolean }).numbered === true
       for (const item of result.content) {
         if (item.type === 'web_search_result') {
+          if (numbered) {
+            numberedSources.push({
+              url: item.url,
+              title: item.title,
+              pageAge: item.page_age,
+            })
+          }
           const source = registry.add(item.url, item.title, item.page_age, item)
           if (source && !searchResults.includes(source)) {
             searchResults.push(source)
@@ -233,7 +279,7 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
     if (pendingText.length === 0) {
       return
     }
-    const { markdown } = joinTextBlocks(pendingText, registry)
+    const { markdown } = joinTextBlocks(pendingText, registry, numberedSources)
     if (markdown.trim()) {
       steps.push({ type: 'text', key: `text-${pendingText[0].index}`, markdown })
     }
@@ -299,6 +345,10 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
                 : []
             )
           : []
+      const backend: SearchBackend =
+        (result as { backend?: string } | undefined)?.backend === 'tavily'
+          ? 'tavily'
+          : 'deepseek'
       // 普通搜索按种类聚合到首次出现的位置；边想边搜只合并相邻、同种类的调用。
       const target = isDeepSearchKind(kind)
         ? last?.type === 'search' && last.kind === kind
@@ -309,11 +359,13 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
         target.queries.push(...queries)
         target.results.push(...found.filter((source) => !target.results.includes(source)))
         target.status = mergeStatus([target.status, status])
+        target.backend = backend
       } else {
         const step: SearchStep = {
           type: 'search',
           key: block.id,
           kind,
+          backend,
           queries: [...queries],
           results: found,
           status,
@@ -360,7 +412,8 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
     }
   })
 
-  const answer = pendingText.length > 0 ? joinTextBlocks(pendingText, registry) : null
+  const answer =
+    pendingText.length > 0 ? joinTextBlocks(pendingText, registry, numberedSources) : null
   return {
     steps,
     answer: answer && answer.text ? answer : null,

@@ -627,6 +627,7 @@ async function runToolCalls({
           tool_use_id: toolUse.block.id,
           content: [{ type: 'text', text: output.text.slice(0, MAX_TOOL_RESULT_CHARS) }],
           display: output.display,
+          backend: output.backend,
         })
       } catch (error) {
         const message = error instanceof Error ? error.message : 'The built-in tool failed.'
@@ -707,6 +708,7 @@ async function writeToolActivityBlocks({
             input: { action: 'search', queries },
             caller: { type: 'direct' },
             kind: 'search',
+            backend: result?.backend ?? 'deepseek',
           },
           signal
         )
@@ -725,7 +727,15 @@ async function writeToolActivityBlocks({
         await writeActivityBlock(
           reply,
           index++,
-          { type: 'web_search_tool_result', tool_use_id: toolUse.block.id, content, kind: 'search' },
+          {
+            type: 'web_search_tool_result',
+            tool_use_id: toolUse.block.id,
+            content,
+            kind: 'search',
+            backend: result?.backend ?? 'deepseek',
+            // 该结果由服务端按 [n] 编号，前端据此把正文里的 [n] 映射为来源引用。
+            numbered: true,
+          },
           signal
         )
       } else {
@@ -739,6 +749,7 @@ async function writeToolActivityBlocks({
             input: { action: 'read_link', url: input.url },
             caller: { type: 'direct' },
             kind: 'read_link',
+            backend: result?.backend ?? 'deepseek',
           },
           signal
         )

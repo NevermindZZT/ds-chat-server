@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { pool } from './db.js'
 import { MODELS, contextWindowFor, findModel } from './models.js'
 import { decryptSecret, encryptSecret, getDeepSeekApiKey } from './security.js'
+import { getSearchAvailability } from './search/index.js'
 
 /** 供应商协议：OpenAI Chat Completions / OpenAI Responses / Anthropic Messages */
 export const PROVIDER_KINDS = ['openai-chat', 'openai-responses', 'anthropic']
@@ -376,7 +377,7 @@ export async function resolveModelConfig(userId, reference) {
 
 /** 聚合目录：内置 DeepSeek + 全部自定义供应商模型 */
 export async function listAvailableModels(userId) {
-  const deepseekKey = await getDeepSeekApiKey(userId)
+  const availability = await getSearchAvailability(userId)
   const builtin = MODELS.map((model) => ({
     id: model.id,
     providerId: 'deepseek',
@@ -408,7 +409,11 @@ export async function listAvailableModels(userId) {
       builtin: false,
     }))
   )
-  return { models: [...builtin, ...custom], searchAvailable: Boolean(deepseekKey) }
+  return {
+    models: [...builtin, ...custom],
+    searchAvailable: availability.available,
+    searchBackend: availability.backend,
+  }
 }
 
 /**

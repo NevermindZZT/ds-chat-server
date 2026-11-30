@@ -85,14 +85,17 @@ type ModelsState = {
   models: ModelInfo[]
   /** 是否已向服务端确认过，避免重复请求 */
   loaded: boolean
-  /** 是否配置了 DeepSeek Key（联网/语音等扩展能力依赖它） */
+  /** 是否配置了可用的搜索后端（DeepSeek 或 Tavily） */
   searchAvailable: boolean
+  /** 当前生效的搜索后端；未配置时为 null */
+  searchBackend: 'deepseek' | 'tavily' | null
 }
 
 export const useModels = create<ModelsState>(() => ({
   models: FALLBACK_MODELS,
   loaded: false,
   searchAvailable: false,
+  searchBackend: null,
 }))
 
 let pending: Promise<void> | null = null
@@ -157,6 +160,7 @@ export const loadModels = (force = false): Promise<void> => {
       const body = (await response.json()) as {
         models?: unknown
         searchAvailable?: unknown
+        searchBackend?: unknown
       }
       if (!Array.isArray(body.models)) {
         return
@@ -166,6 +170,10 @@ export const loadModels = (force = false): Promise<void> => {
         useModels.setState({
           models,
           searchAvailable: body.searchAvailable === true,
+          searchBackend:
+            body.searchBackend === 'deepseek' || body.searchBackend === 'tavily'
+              ? body.searchBackend
+              : null,
         })
       }
     } catch {

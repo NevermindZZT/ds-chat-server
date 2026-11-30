@@ -38,7 +38,7 @@ docker compose -f compose.hub.yaml pull
 docker compose -f compose.hub.yaml up -d
 ```
 
-`CHAT_SERVER_IMAGE_TAG` 用于选择镜像标签（默认 `0.2.4`，可设为 `latest` 使用最新发布版本）。在 **设置 → 数据管理** 配置 DeepSeek API Key，也可以在 `.env` 设置 `DEEPSEEK_API_KEY`。用户输入的 API Key 会加密后保存在服务端。SQLite 数据库、上传原件、Skills 和自动生成的加密密钥都保存在持久化 `chat_data` 卷（容器内 `/data`）。
+`CHAT_SERVER_IMAGE_TAG` 用于选择镜像标签（默认 `0.2.4`，可设为 `latest` 使用最新发布版本）。在 **设置 → 数据管理** 配置 DeepSeek API Key，也可以在 `.env` 设置 `DEEPSEEK_API_KEY`；自定义模型的搜索还可以在 **设置 → 数据管理 → 联网搜索** 配置 Tavily Key，或设置 `TAVILY_API_KEY` 环境变量。用户输入的 API Key 会加密后保存在服务端。SQLite 数据库、上传原件、Skills 和自动生成的加密密钥都保存在持久化 `chat_data` 卷（容器内 `/data`）。
 
 运行时镜像仅包含已构建的网站和服务端生产依赖，不包含构建工具、pnpm 或 DSH 插件工作区。如果白名单中的 stdio MCP Server 需要 pnpm 或镜像内没有的其他可执行程序，请基于发布镜像构建自定义镜像并安装所需工具。
 
@@ -49,6 +49,7 @@ Compose 默认只绑定本机回环地址。若要公网访问，应通过反向
 - **Chat Demo 功能**：多会话、自动标题、编辑/重新生成/继续、消息分支、流式回答、思考过程展示、网页搜索、URL 阅读、引用、文件、内容安全、语音转写/朗读、Markdown/KaTeX/Mermaid、中英文、浅色/深色和响应式布局。
 - **模型与思考等级**：输入框左侧可选择 DeepSeek Flash（支持图片）、DeepSeek V4 Pro，或自定义供应商提供的模型，并通过滑动条选择关闭 / 低 / 高 / 最高四档思考等级。会话内切换只影响该会话；**设置 → 通用设置** 配置新会话默认值。所选模型不支持图片时会拒绝图片上传，历史图片也不会发给该模型。
 - **模型服务**：在 **设置 → 模型服务** 接入 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 兼容服务。每个供应商保存加密 API Key、Base URL 和模型列表（上下文窗口、最大输出、图片/文档、思考等级、服务端搜索、续写）。从上游拉取模型列表后勾选需要添加的模型，上下文窗口、输出上限与能力会自动填入并可继续调整。模型在输入框里显示为 `provider/model`。默认只允许公网 HTTPS；仅在接入 Ollama、LM Studio 等自建网关时开启「允许本地/内网地址」。Chat Completions 不支持文档附件，assistant 前缀续写仅 Anthropic Messages 支持。
+- **搜索后端**：自定义模型可在 **设置 → 数据管理 → 联网搜索** 选择 DeepSeek 或 Tavily；**自动** 优先使用已配置的 DeepSeek，未配置时回退 Tavily。Tavily 每月提供 1,000 credits 免费额度：basic 搜索 1 credit/次，advanced 2 credits/次，抓取网页每 5 个 URL 1 credit。中文查询可优先中国站点。搜索结果继续显示为来源卡片，并要求模型用 `[n]` 在正文内引用，界面会渲染成与 DeepSeek 一致的引用角标。DeepSeek 原生模型仍使用其内置服务端搜索与引用。
 - **服务端持久化**：账户、加密 API 凭证、会话及分支、上传文件原件、历史 ZIP 导入导出和性能指标。
 - **账号管理**：在 **设置 → 账号** 中修改管理员用户名和密码；首次登录仍会强制修改初始密码。密码至少 8 个字符。登录会话有效期 30 天，持续使用会自动续期。
 - **MCP**：在 **设置 → MCP** 配置 Streamable HTTP 或加入命令白名单的 stdio Server，测试工具发现并按需启用；新连接默认停用。stdio 命令必须在 `MCP_STDIO_ALLOWLIST` 中明确允许且程序已安装在容器内。
@@ -102,7 +103,7 @@ dsh plugin --profile web remove @local/dsh-chat-server
 
 - SQLite 保存账户、会话分支、设置和生成指标。附件原件保存在 `DATA_DIR`；本站附件 ID 与 DeepSeek `file_id` 分开保存。
 - 浏览器使用同源 HttpOnly Session Cookie；API Key 保存后不会再次返回浏览器。
-- 模型供应商的 API Key 使用 `APP_SECRET` 加密并按账号隔离，接口只返回是否已配置；保存时和每次请求前都会校验 Base URL，默认拒绝回环、内网、链路本地和云元数据地址，并拒绝供应商重定向。
+- 模型供应商与 Tavily 的 API Key 使用 `APP_SECRET` 加密并按账号隔离，接口只返回是否已配置；搜索词与网页地址会发送给所选的搜索后端；保存时和每次请求前都会校验 Base URL，默认拒绝回环、内网、链路本地和云元数据地址，并拒绝供应商重定向。
 - `APP_SECRET` 用于加密凭证及签名会话 Cookie。未设置时随机密钥写入 `DATA_DIR`；请保护并备份数据卷。
 - 不要让不可信用户随意执行 stdio MCP 命令；仅将审核过的程序加入 `MCP_STDIO_ALLOWLIST`。
 - 导入历史 ZIP 会先校验再替换服务端历史。升级前先停止服务并备份数据卷。

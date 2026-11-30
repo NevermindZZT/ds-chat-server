@@ -257,7 +257,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             onEffortChange={(next) => setSessionEffort(sessionId, next)}
           />
           <Tooltip
-            content={t(searchEnabled ? 'deactivatedSearchTooltip' : 'searchRequiresDeepSeek')}
+            content={t(searchEnabled ? 'deactivatedSearchTooltip' : 'searchRequiresKey')}
           >
             <button
               type="button"

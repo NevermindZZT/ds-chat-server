@@ -45,6 +45,13 @@ import {
 } from './providers.js'
 import { builtinToolDefinitions, createBuiltinRunner } from './tools.js'
 import {
+  getSearchConfig,
+  probeSearchBackend,
+  resolveSearchBackend,
+  saveSearchSettings,
+  testTavilyConnection,
+} from './search/index.js'
+import {
   callMcpTool,
   deleteMcpServer,
   listMcpServers,
@@ -279,6 +286,50 @@ app.get('/api/v1/settings', async (request) => {
     deepseekConfigured: Boolean(deepseek),
     compaction: await readCompactionSettings(request.chatUser.id),
     settings: {},
+  }
+})
+
+app.get('/api/v1/settings/search', async (request) => ({
+  ...(await getSearchConfig(request.chatUser.id)),
+  username: request.chatUser.username,
+}))
+
+app.put('/api/v1/settings/search', async (request, reply) => {
+  try {
+    return {
+      ...(await saveSearchSettings(request.chatUser.id, request.body)),
+      username: request.chatUser.username,
+    }
+  } catch (error) {
+    return errorResponse(
+      reply,
+      400,
+      error instanceof Error ? error.message : 'Unable to save search settings.'
+    )
+  }
+})
+
+app.post('/api/v1/settings/search/test', async (request, reply) => {
+  try {
+    return await testTavilyConnection(request.chatUser.id, request.body?.apiKey)
+  } catch (error) {
+    return errorResponse(
+      reply,
+      400,
+      error instanceof Error ? error.message : 'Search connection test failed.'
+    )
+  }
+})
+
+app.post('/api/v1/settings/search/probe', async (request, reply) => {
+  try {
+    return await probeSearchBackend(request.chatUser.id)
+  } catch (error) {
+    return errorResponse(
+      reply,
+      400,
+      error instanceof Error ? error.message : 'Search test failed.'
+    )
   }
 })
 
@@ -540,19 +591,14 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
     : request.body
   const searchEnabled =
     Array.isArray(body?.tools) && body.tools.some((tool) => tool?.name === 'deepseek_web_search')
-  const deepseekKey = resolved.kind === 'deepseek' ? null : await getDeepSeekApiKey(request.chatUser.id)
-  const webToolsAvailable =
-    deepseekKey && resolved.kind !== 'deepseek' && resolved.model.search !== 'none'
+  const searchBackend =
+    resolved.kind === 'deepseek' ? null : await resolveSearchBackend(request.chatUser.id)
+  const webToolsAvailable = Boolean(searchBackend) && resolved.model.search !== 'none'
   const builtinTools = webToolsAvailable
-    ? builtinToolDefinitions({
-        search: searchEnabled && resolved.model.search === 'client',
-      })
+    ? builtinToolDefinitions({ search: searchEnabled })
     : []
   const builtinRunner = webToolsAvailable
-    ? createBuiltinRunner({
-        apiKey: deepseekKey,
-        search: searchEnabled && resolved.model.search === 'client',
-      })
+    ? createBuiltinRunner(searchBackend, { search: searchEnabled })
     : null
   const providerBody =
     resolved.kind === 'deepseek' ? body : { ...body, tools: [] }
@@ -1023,8 +1069,8 @@ app.post('/api/v1/dsh/messages', async (request, reply) => {
     const searchEnabled =
       Array.isArray(request.body?.tools) &&
       request.body.tools.some((tool) => tool?.name === 'deepseek_web_search')
-    const deepseekKey = await getDeepSeekApiKey(request.chatUser.id)
-    const webToolsAvailable = deepseekKey && resolved.model.search !== 'none'
+    const searchBackend = await resolveSearchBackend(request.chatUser.id)
+    const webToolsAvailable = Boolean(searchBackend) && resolved.model.search !== 'none'
     const adapter = createAdapter(resolved, (fileId) =>
       loadAttachment(request.chatUser.id, fileId)
     )
@@ -1036,15 +1082,10 @@ app.post('/api/v1/dsh/messages', async (request, reply) => {
       userId: request.chatUser.id,
       openStream: adapter.openStream,
       builtinTools: webToolsAvailable
-        ? builtinToolDefinitions({
-            search: searchEnabled && resolved.model.search === 'client',
-          })
+        ? builtinToolDefinitions({ search: searchEnabled })
         : [],
       builtinRunner: webToolsAvailable
-        ? createBuiltinRunner({
-            apiKey: deepseekKey,
-            search: searchEnabled && resolved.model.search === 'client',
-          })
+        ? createBuiltinRunner(searchBackend, { search: searchEnabled })
         : null,
       onEvent() {},
     })

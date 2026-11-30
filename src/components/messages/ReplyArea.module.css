@@ -190,6 +190,23 @@
   font-variant: tabular-nums;
 }
 
+.searchBackend {
+  flex-shrink: 0;
+  margin-right: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.searchBackendTavily {
+  border-color: var(--dsw-alias-button-ghost-active-border);
+  background: var(--dsw-alias-button-ghost-active-fill);
+  color: var(--dsw-alias-brand-text);
+}
+
 .query {
   margin-left: 6px;
   overflow: hidden;

@@ -274,6 +274,14 @@ const SearchRow = ({
       <span className={styles.rowIcon}>
         {failed ? <IconSearchWarningOutline16 /> : <IconSearchOutline16 />}
       </span>
+      <span
+        className={clsx(
+          styles.searchBackend,
+          step.backend === 'tavily' && styles.searchBackendTavily
+        )}
+      >
+        {step.backend === 'tavily' ? 'Tavily' : 'DeepSeek'}
+      </span>
       {body}
     </div>
   )
