@@ -27,6 +27,12 @@ import {
   saveSession,
   deleteSession,
   setSetting,
+  listUsers,
+  getUserAccount,
+  createUserAccount,
+  resetUserPassword,
+  setUserDisabled,
+  deleteUserAccount,
 } from './db.js'
 import { compactSession, readCompactionSettings } from './compaction.js'
 import { streamDeepSeekWithMcp } from './mcp-agent.js'
@@ -235,6 +241,14 @@ app.post('/api/v1/auth/browser-session', async (request) =>
   issueBrowserToken(request.chatUser.id)
 )
 
+const requireAdmin = (request, reply) => {
+  if (request.chatUser.role !== 'admin') {
+    errorResponse(reply, 403, 'Administrator access required.', 'admin_required')
+    return false
+  }
+  return true
+}
+
 app.get('/api/v1/auth/me', async (request) => {
   const user = await authenticatedUser(request)
   return { authenticated: Boolean(user), user: user ?? null }
@@ -275,6 +289,70 @@ app.post('/api/v1/auth/change-password', async (request, reply) => {
     'set-cookie',
     await createSessionCookie({ ...request.chatUser, mustChangePassword: false })
   )
+  return { ok: true }
+})
+
+
+app.get('/api/v1/users', async (request, reply) => {
+  if (!requireAdmin(request, reply)) {
+    return
+  }
+  return { users: await listUsers() }
+})
+
+app.post('/api/v1/users', async (request, reply) => {
+  if (!requireAdmin(request, reply)) {
+    return
+  }
+  const result = await createUserAccount(request.body ?? {})
+  if (!result.ok) {
+    return errorResponse(reply, 400, result.message ?? 'Unable to create the account.')
+  }
+  return { user: result.user }
+})
+
+app.patch('/api/v1/users/:userId', async (request, reply) => {
+  if (!requireAdmin(request, reply)) {
+    return
+  }
+  const target = await getUserAccount(request.params.userId)
+  if (!target) {
+    return errorResponse(reply, 404, 'Account not found.')
+  }
+  if (target.role === 'admin') {
+    return errorResponse(reply, 400, 'The administrator account cannot be modified here.')
+  }
+  const { password, disabled } = request.body ?? {}
+  if (password === undefined && disabled === undefined) {
+    return errorResponse(reply, 400, 'Nothing to update.')
+  }
+  if (password !== undefined) {
+    const result = await resetUserPassword(target.id, password)
+    if (!result.ok) {
+      return errorResponse(reply, 400, result.message ?? 'Unable to reset the password.')
+    }
+  }
+  if (disabled !== undefined) {
+    if (typeof disabled !== 'boolean') {
+      return errorResponse(reply, 400, 'Invalid account state.')
+    }
+    await setUserDisabled(target.id, disabled)
+  }
+  return { user: await getUserAccount(target.id) }
+})
+
+app.delete('/api/v1/users/:userId', async (request, reply) => {
+  if (!requireAdmin(request, reply)) {
+    return
+  }
+  const target = await getUserAccount(request.params.userId)
+  if (!target) {
+    return errorResponse(reply, 404, 'Account not found.')
+  }
+  if (target.role === 'admin') {
+    return errorResponse(reply, 400, 'The administrator account cannot be deleted.')
+  }
+  await deleteUserAccount(target.id)
   return { ok: true }
 })
 

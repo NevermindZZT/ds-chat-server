@@ -115,7 +115,7 @@ async function userFromCookie(request) {
       return null
     }
     const { rows } = await pool.query(
-      'SELECT id,username,must_change_password FROM users WHERE id=$1',
+      'SELECT id,username,role,must_change_password FROM users WHERE id=$1 AND disabled=0',
       [session.id]
     )
     const row = rows[0]
@@ -124,6 +124,7 @@ async function userFromCookie(request) {
           id: row.id,
           username: row.username,
           mustChangePassword: Boolean(row.must_change_password),
+          role: row.role === 'admin' ? 'admin' : 'user',
           cookieAuth: true,
           sessionExpiresAt: session.exp,
         }
@@ -144,8 +145,8 @@ async function userFromBearer(request) {
   }
   const tokenHash = createHash('sha256').update(token).digest('hex')
   const { rows } = await pool.query(
-    `SELECT u.id,u.username,u.must_change_password FROM api_tokens t
-     JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.expires_at>$2`,
+    `SELECT u.id,u.username,u.role,u.must_change_password FROM api_tokens t
+     JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.expires_at>$2 AND u.disabled=0`,
     [tokenHash, Date.now()]
   )
   const row = rows[0]
@@ -154,6 +155,7 @@ async function userFromBearer(request) {
         id: row.id,
         username: row.username,
         mustChangePassword: Boolean(row.must_change_password),
+        role: row.role === 'admin' ? 'admin' : 'user',
         tokenAuth: true,
         tokenHash,
       }

@@ -20,7 +20,7 @@ async function loadServerSettings() {
 
 export const AuthGate = ({ children }: { children: ReactNode }) => {
   const [phase, setPhase] = useState<Phase>('loading')
-  const [username, setUsername] = useState('admin')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [user, setUser] = useState<User | null>(null)
@@ -225,8 +225,8 @@ export const AuthGate = ({ children }: { children: ReactNode }) => {
         {phase === 'login' ? (
           <p className={styles.hint}>
             {text(
-              '首次启动默认账号：admin / admin123。首次登录后必须立即修改。',
-              'First-run account: admin / admin123. You must change it after signing in.'
+              '使用部署时创建的账号登录；首次登录后需要修改密码。',
+              'Sign in with an account created at deployment; change the password after the first sign-in.'
             )}
           </p>
         ) : null}

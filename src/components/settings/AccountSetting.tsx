@@ -2,16 +2,18 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '../base/Button.js'
 import { showToast } from '../base/toastState.js'
 import { useTranslate } from '../../i18n/index.js'
+import { UserManagement } from './UserManagement.js'
 import styles from './AccountSetting.module.css'
 
 type MeResponse = {
   authenticated?: boolean
-  user?: { username?: string } | null
+  user?: { username?: string; role?: 'admin' | 'user' } | null
 }
 
 export const AccountSetting = () => {
   const t = useTranslate()
   const [username, setUsername] = useState('')
+  const [role, setRole] = useState<'admin' | 'user'>('user')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -25,6 +27,7 @@ export const AccountSetting = () => {
         const result = (await response.json()) as MeResponse
         if (!cancelled && result.user?.username) {
           setUsername(result.user.username)
+          setRole(result.user.role === 'admin' ? 'admin' : 'user')
         }
       } catch {
         /* The section stays editable; the server reports the real error on save. */
@@ -85,13 +88,16 @@ export const AccountSetting = () => {
           {t('username')}
           <input
             autoComplete="username"
+            disabled={role === 'admin'}
             maxLength={64}
             minLength={3}
             required
             value={username}
             onChange={(event) => setUsername(event.target.value)}
           />
-          <span className={styles.hint}>{t('usernameHint')}</span>
+          <span className={styles.hint}>
+            {t(role === 'admin' ? 'adminUsernameFixed' : 'usernameHint')}
+          </span>
         </label>
         <label className={styles.field}>
           {t('currentPassword')}
@@ -125,6 +131,7 @@ export const AccountSetting = () => {
           </Button>
         </div>
       </form>
+      {role === 'admin' ? <UserManagement /> : null}
     </section>
   )
 }

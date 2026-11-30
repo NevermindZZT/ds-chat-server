@@ -13,7 +13,7 @@
 ## Docker Compose 部署
 
 1. 将 `.env.example` 复制为 `.env`。
-2. 首次启动管理员账号为 `admin` / `admin123`，首次登录会强制修改密码；对外开放前必须更换。
+2. 首次启动管理员使用 `ADMIN_USERNAME` / `ADMIN_PASSWORD`（默认 `admin` / `admin123`），首次登录会强制修改密码。请在首次启动前设置 `ADMIN_USERNAME`；之后不能在应用内修改。对外开放前必须更换默认密码。
 3. 拉取并启动唯一的应用容器：
 
 ```sh
@@ -51,7 +51,7 @@ Compose 默认只绑定本机回环地址。若要公网访问，应通过反向
 - **模型服务**：在 **设置 → 模型服务** 接入 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 兼容服务。每个供应商保存加密 API Key、Base URL 和模型列表（上下文窗口、最大输出、图片/文档、思考等级、服务端搜索、续写）。从上游拉取模型列表后勾选需要添加的模型，上下文窗口、输出上限与能力会自动填入并可继续调整。模型在输入框里显示为 `provider/model`。默认只允许公网 HTTPS；仅在接入 Ollama、LM Studio 等自建网关时开启「允许本地/内网地址」。Chat Completions 不支持文档附件，assistant 前缀续写仅 Anthropic Messages 支持。
 - **搜索后端**：自定义模型可在 **设置 → 数据管理 → 联网搜索** 选择 DeepSeek 或 Tavily；**自动** 优先使用已配置的 DeepSeek，未配置时回退 Tavily。Tavily 每月提供 1,000 credits 免费额度：basic 搜索 1 credit/次，advanced 2 credits/次，抓取网页每 5 个 URL 1 credit。中文查询可优先中国站点。搜索结果继续显示为来源卡片，并要求模型用 `[n]` 在正文内引用，界面会渲染成与 DeepSeek 一致的引用角标。DeepSeek 原生模型仍使用其内置服务端搜索与引用。
 - **服务端持久化**：账户、加密 API 凭证、会话及分支、上传文件原件、历史 ZIP 导入导出和性能指标。
-- **账号管理**：在 **设置 → 账号** 中修改管理员用户名和密码；首次登录仍会强制修改初始密码。密码至少 8 个字符。登录会话有效期 30 天，持续使用会自动续期。
+- **多账号**：管理员用户名由首次初始化数据库时的 `ADMIN_USERNAME` 指定，之后不能在应用内修改。管理员可在 **设置 → 账号 → 用户管理** 创建、禁用、重置密码或删除普通账号；新建和重置后的密码会在下次登录时强制修改。每个账号拥有独立的会话、供应商、搜索设置、MCP/Skills 配置和 DSH Token。登录会话有效期 30 天，持续使用会自动续期。
 - **MCP**：在 **设置 → MCP** 配置 Streamable HTTP 或加入命令白名单的 stdio Server，测试工具发现并按需启用；新连接默认停用。stdio 命令必须在 `MCP_STDIO_ALLOWLIST` 中明确允许且程序已安装在容器内。
 - **Skills**：在 **设置 → Skills** 导入含一个或多个 `SKILL.md` 的文件夹。会话中使用 `/skill list` 查看、`/skill <名称>` 启用、`/skill -<名称>` 停用；只有启用的 Skill 会载入该会话模型上下文。
 - **上下文压缩**：在 **设置 → 通用设置** 配置自动触发比例、目标比例和保留的最近轮次；会话中使用 `/compact [指令]` 手动压缩。原始历史仍可查看，模型请求改用摘要和未压缩的新轮次。编辑或切换消息分支会使旧摘要失效。
@@ -102,7 +102,7 @@ dsh plugin --profile web remove @local/dsh-chat-server
 ### 数据与安全
 
 - SQLite 保存账户、会话分支、设置和生成指标。附件原件保存在 `DATA_DIR`；本站附件 ID 与 DeepSeek `file_id` 分开保存。
-- 浏览器使用同源 HttpOnly Session Cookie；API Key 保存后不会再次返回浏览器。
+- 浏览器使用同源 HttpOnly Session Cookie；API Key 保存后不会再次返回浏览器。账号数据按 `user_id` 隔离；禁用账号后其现有 Cookie 与 DSH Token 会立即失效，删除账号会级联删除其会话、供应商、设置和 Token。
 - 模型供应商与 Tavily 的 API Key 使用 `APP_SECRET` 加密并按账号隔离，接口只返回是否已配置；搜索词与网页地址会发送给所选的搜索后端；保存时和每次请求前都会校验 Base URL，默认拒绝回环、内网、链路本地和云元数据地址，并拒绝供应商重定向。
 - `APP_SECRET` 用于加密凭证及签名会话 Cookie。未设置时随机密钥写入 `DATA_DIR`；请保护并备份数据卷。
 - 不要让不可信用户随意执行 stdio MCP 命令；仅将审核过的程序加入 `MCP_STDIO_ALLOWLIST`。

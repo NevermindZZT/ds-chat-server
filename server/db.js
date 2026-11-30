@@ -94,6 +94,8 @@ export async function initializeDatabase() {
       password_salt BLOB NOT NULL,
       password_hash BLOB NOT NULL,
       must_change_password INTEGER NOT NULL DEFAULT 1,
+      role TEXT NOT NULL DEFAULT 'user',
+      disabled INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
     CREATE TABLE IF NOT EXISTS user_settings (
@@ -179,37 +181,84 @@ export async function initializeDatabase() {
   if (!generationColumns.some((column) => column.name === 'generation_time_ms')) {
     mainDatabase.exec('ALTER TABLE generations ADD COLUMN generation_time_ms INTEGER')
   }
-  await ensureInitialAdmin()
+  const userColumns = mainDatabase.pragma('table_info(users)')
+  if (!userColumns.some((column) => column.name === 'role')) {
+    mainDatabase.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
+  }
+  if (!userColumns.some((column) => column.name === 'disabled')) {
+    mainDatabase.exec('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
+  }
+  await ensureAdminAccount()
 }
 
-async function ensureInitialAdmin() {
-  const username = process.env.ADMIN_USERNAME ?? 'admin'
-  const existing = await pool.query('SELECT id FROM users WHERE username = $1', [username])
-  if (existing.rowCount) {
-    return
-  }
-  const password = process.env.ADMIN_PASSWORD ?? 'admin123'
+const USERNAME_RE = /^[A-Za-z0-9_.-]{3,64}$/
+
+const hashPassword = async (password) => {
   const salt = randomBytes(16)
   const hash = Buffer.from(await scrypt(password, salt, 64))
-  await pool.query(
-    'INSERT INTO users (id, username, password_salt, password_hash, must_change_password) VALUES ($1,$2,$3,$4,$5)',
-    [randomUUID(), username, salt, hash, password === 'admin123']
-  )
-  if (password === 'admin123') {
-    process.stderr.write(
-      'Using the first-run password admin/admin123; change it before exposing this service.\n'
-    )
+  return { salt, hash }
+}
+
+/**
+ * 管理员由部署时的 ADMIN_USERNAME 指定，只在首次建立角色时生效。
+ * 之后管理员用户名固定；即使环境变量改变，也不会创建第二个管理员。
+ */
+async function ensureAdminAccount() {
+  const desired = (process.env.ADMIN_USERNAME ?? 'admin').trim()
+  if (!USERNAME_RE.test(desired)) {
+    throw new Error('ADMIN_USERNAME must contain 3–64 letters, numbers, dots, underscores, or hyphens.')
   }
+  const admins = await pool.query(
+    "SELECT id,username FROM users WHERE role='admin' ORDER BY created_at"
+  )
+  if (admins.rowCount > 0) {
+    // 保证只有一个管理员；多余的管理员降级为普通用户。
+    for (const extra of admins.rows.slice(1)) {
+      await pool.query("UPDATE users SET role='user' WHERE id=$1", [extra.id])
+    }
+    return
+  }
+  const byName = await pool.query('SELECT id,username FROM users WHERE username=$1', [desired])
+  if (byName.rowCount > 0) {
+    await pool.query("UPDATE users SET role='admin' WHERE id=$1", [byName.rows[0].id])
+    return
+  }
+  const total = await pool.query('SELECT COUNT(*) AS n FROM users')
+  if (Number(total.rows[0].n) === 0) {
+    const password = process.env.ADMIN_PASSWORD ?? 'admin123'
+    const { salt, hash } = await hashPassword(password)
+    await pool.query(
+      "INSERT INTO users (id,username,password_salt,password_hash,must_change_password,role) VALUES ($1,$2,$3,$4,$5,'admin')",
+      [randomUUID(), desired, salt, hash, password === 'admin123']
+    )
+    if (password === 'admin123') {
+      process.stderr.write(
+        `Using the first-run password ${desired}/admin123; change it before exposing this service.\n`
+      )
+    }
+    return
+  }
+  // 已有数据但没有匹配账号：升级旧库时提升最早创建的账号，绝不静默新建重复管理员。
+  const oldest = await pool.query(
+    'SELECT id,username FROM users ORDER BY created_at LIMIT 1'
+  )
+  await pool.query("UPDATE users SET role='admin' WHERE id=$1", [oldest.rows[0].id])
+  process.stderr.write(
+    `ADMIN_USERNAME=${desired} does not match an existing account; promoted ${oldest.rows[0].username} to administrator. Set ADMIN_USERNAME=${oldest.rows[0].username} to make this explicit.\n`
+  )
 }
 
 export async function verifyPassword(username, password) {
   const { rows } = await pool.query(
-    'SELECT id, username, password_salt, password_hash, must_change_password FROM users WHERE username=$1',
+    'SELECT id, username, password_salt, password_hash, must_change_password, role, disabled FROM users WHERE username=$1',
     [username]
   )
   const user = rows[0]
   if (!user) {
     await scrypt(password, Buffer.alloc(16), 64)
+    return null
+  }
+  if (Number(user.disabled) === 1) {
     return null
   }
   const candidate = Buffer.from(await scrypt(password, user.password_salt, 64))
@@ -220,18 +269,25 @@ export async function verifyPassword(username, password) {
     id: user.id,
     username: user.username,
     mustChangePassword: Boolean(user.must_change_password),
+    role: user.role === 'admin' ? 'admin' : 'user',
   }
 }
 
 export async function changeCredentials(userId, currentPassword, nextUsername, nextPassword) {
-  const { rows } = await pool.query('SELECT username FROM users WHERE id=$1', [userId])
+  const { rows } = await pool.query('SELECT username,role FROM users WHERE id=$1', [userId])
   const current = rows[0]
   if (!current || !(await verifyPassword(current.username, currentPassword))) {
     return { ok: false, message: 'Current password is incorrect.' }
   }
   const username = nextUsername?.trim() || current.username
   if (username !== current.username) {
-    if (!/^[A-Za-z0-9_.-]{3,64}$/.test(username)) {
+    if (current.role === 'admin') {
+      return {
+        ok: false,
+        message: 'The administrator username is fixed at deployment and cannot be changed.',
+      }
+    }
+    if (!USERNAME_RE.test(username)) {
       return {
         ok: false,
         message: 'Username must contain 3–64 letters, numbers, dots, underscores, or hyphens.',
@@ -247,14 +303,101 @@ export async function changeCredentials(userId, currentPassword, nextUsername, n
     await pool.query('UPDATE users SET username=$2 WHERE id=$1', [userId, username])
   }
   if (nextPassword) {
-    const salt = randomBytes(16)
-    const hash = Buffer.from(await scrypt(nextPassword, salt, 64))
+    const { salt, hash } = await hashPassword(nextPassword)
     await pool.query(
       'UPDATE users SET password_salt=$2,password_hash=$3,must_change_password=0 WHERE id=$1',
       [userId, salt, hash]
     )
   }
-  return { ok: true, username }
+  return { ok: true, username, role: current.role }
+}
+
+
+const normalizeAccount = (row) => ({
+  id: row.id,
+  username: row.username,
+  role: row.role === 'admin' ? 'admin' : 'user',
+  disabled: Number(row.disabled) === 1,
+  createdAt: row.created_at,
+  sessionCount: Number(row.session_count ?? 0),
+})
+
+export async function listUsers() {
+  const { rows } = await pool.query(
+    `SELECT u.id,u.username,u.role,u.disabled,u.created_at,
+       (SELECT COUNT(*) FROM chat_sessions s WHERE s.user_id=u.id) AS session_count
+     FROM users u ORDER BY u.created_at`
+  )
+  return rows.map(normalizeAccount)
+}
+
+export async function getUserAccount(userId) {
+  const { rows } = await pool.query(
+    'SELECT id,username,role,disabled,created_at FROM users WHERE id=$1',
+    [userId]
+  )
+  return rows[0] ? normalizeAccount(rows[0]) : null
+}
+
+const validatePassword = (password) => {
+  if (typeof password !== 'string' || password.length < 8 || password.length > 256) {
+    return 'Password must contain 8–256 characters.'
+  }
+  if (password === 'admin123') {
+    return 'Choose a password other than the first-run password.'
+  }
+  return null
+}
+
+export async function createUserAccount({ username, password }) {
+  const name = typeof username === 'string' ? username.trim() : ''
+  if (!USERNAME_RE.test(name)) {
+    return {
+      ok: false,
+      message: 'Username must contain 3–64 letters, numbers, dots, underscores, or hyphens.',
+    }
+  }
+  const passwordError = validatePassword(password)
+  if (passwordError) {
+    return { ok: false, message: passwordError }
+  }
+  const { rows } = await pool.query('SELECT id FROM users WHERE username=$1', [name])
+  if (rows[0]) {
+    return { ok: false, message: 'That username is already in use.' }
+  }
+  const { salt, hash } = await hashPassword(password)
+  const id = randomUUID()
+  await pool.query(
+    "INSERT INTO users (id,username,password_salt,password_hash,must_change_password,role) VALUES ($1,$2,$3,$4,1,'user')",
+    [id, name, salt, hash]
+  )
+  return { ok: true, user: { id, username: name } }
+}
+
+export async function resetUserPassword(userId, password) {
+  const passwordError = validatePassword(password)
+  if (passwordError) {
+    return { ok: false, message: passwordError }
+  }
+  const { salt, hash } = await hashPassword(password)
+  const { rowCount } = await pool.query(
+    'UPDATE users SET password_salt=$2,password_hash=$3,must_change_password=1 WHERE id=$1',
+    [userId, salt, hash]
+  )
+  return rowCount > 0 ? { ok: true } : { ok: false, message: 'Account not found.' }
+}
+
+export async function setUserDisabled(userId, disabled) {
+  const { rowCount } = await pool.query('UPDATE users SET disabled=$2 WHERE id=$1', [
+    userId,
+    disabled ? 1 : 0,
+  ])
+  return rowCount > 0
+}
+
+export async function deleteUserAccount(userId) {
+  const { rowCount } = await pool.query('DELETE FROM users WHERE id=$1', [userId])
+  return rowCount > 0
 }
 
 export async function changePassword(userId, currentPassword, nextPassword) {
