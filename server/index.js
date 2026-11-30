@@ -50,6 +50,7 @@ import {
   testProvider,
 } from './providers.js'
 import { builtinToolDefinitions, createBuiltinRunner } from './tools.js'
+import { readPreferences, updatePreferences } from './preferences.js'
 import {
   getSearchConfig,
   probeSearchBackend,
@@ -354,6 +355,24 @@ app.delete('/api/v1/users/:userId', async (request, reply) => {
   }
   await deleteUserAccount(target.id)
   return { ok: true }
+})
+
+app.get('/api/v1/preferences', async (request) => ({
+  preferences: await readPreferences(request.chatUser.id),
+}))
+
+app.put('/api/v1/preferences', async (request, reply) => {
+  try {
+    return {
+      preferences: await updatePreferences(request.chatUser.id, request.body),
+    }
+  } catch (error) {
+    return errorResponse(
+      reply,
+      400,
+      error instanceof Error ? error.message : 'Unable to save preferences.'
+    )
+  }
 })
 
 app.get('/api/v1/settings', async (request) => {

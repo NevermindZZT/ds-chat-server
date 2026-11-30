@@ -36,6 +36,8 @@ const KEYS = {
   legacyThinking: 'chat-demo:thinking',
   search: 'chat-demo:search',
   siderCollapsed: 'chat-demo:sider-collapsed',
+  /** 记录本地偏好属于哪个账号，避免切换账号时泄漏上一账号的设置 */
+  preferencesOwner: 'chat-demo:preferences-owner',
 } as const
 
 const read = (key: string) => {
@@ -128,6 +130,129 @@ export const useSettings = create<Settings>(() => ({
 // 旧开关已经迁移到思考等级，清掉避免下次启动又被读回来。
 write(KEYS.legacyThinking, null)
 
+
+type SyncedPreferences = {
+  model: ChatModel
+  effort: ReasoningEffort
+  location: UserLocation | null
+  ttsVoice: TtsVoice
+  search: boolean
+}
+
+let preferenceSyncEnabled = false
+let preferenceSyncTimer: ReturnType<typeof setTimeout> | null = null
+
+const syncedSnapshot = (): SyncedPreferences => {
+  const state = useSettings.getState()
+  return {
+    model: state.model,
+    effort: state.effort,
+    location: state.location,
+    ttsVoice: state.ttsVoice,
+    search: state.search,
+  }
+}
+
+const hasLocalSyncedSettings = () =>
+  [KEYS.model, KEYS.effort, KEYS.location, KEYS.ttsVoice, KEYS.search].some(
+    (key) => read(key) !== null
+  )
+
+const pushPreferences = async () => {
+  if (!preferenceSyncEnabled) {
+    return
+  }
+  try {
+    await fetch('/api/v1/preferences', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(syncedSnapshot()),
+      keepalive: true,
+    })
+  } catch {
+    // 网络失败时保留本地设置，下次修改会再次尝试。
+  }
+}
+
+const schedulePreferenceSync = () => {
+  if (!preferenceSyncEnabled) {
+    return
+  }
+  if (preferenceSyncTimer) {
+    clearTimeout(preferenceSyncTimer)
+  }
+  preferenceSyncTimer = setTimeout(() => {
+    preferenceSyncTimer = null
+    void pushPreferences()
+  }, 500)
+}
+
+const applySyncedPreferences = (preferences: Record<string, unknown>) => {
+  if (typeof preferences.model === 'string' && isModelReference(preferences.model)) {
+    setModel(preferences.model)
+  }
+  if (isReasoningEffort(preferences.effort)) {
+    setEffort(preferences.effort)
+  }
+  if (preferences.location === null) {
+    setLocation(null)
+  } else if (preferences.location !== undefined) {
+    setLocation(normalizeLocation(preferences.location))
+  }
+  if (preferences.ttsVoice === 'stella' || preferences.ttsVoice === 'tide') {
+    setTtsVoice(preferences.ttsVoice)
+  }
+  if (typeof preferences.search === 'boolean') {
+    setSearch(preferences.search)
+  }
+}
+
+/**
+ * 登录后把服务端偏好应用到本机。
+ * 首次升级且本机已有设置时，等到第一次修改再整体上传，避免新设备抢先写入默认值。
+ */
+export const loadUserPreferences = async (user: { id: string }) => {
+  preferenceSyncEnabled = false
+  if (preferenceSyncTimer) {
+    clearTimeout(preferenceSyncTimer)
+    preferenceSyncTimer = null
+  }
+  try {
+    const response = await fetch('/api/v1/preferences', { credentials: 'same-origin' })
+    if (!response.ok) {
+      return
+    }
+    const body = (await response.json()) as { preferences?: Record<string, unknown> }
+    const preferences =
+      body.preferences && typeof body.preferences === 'object' ? body.preferences : {}
+    const owner = read(KEYS.preferencesOwner)
+    const hasServerPreferences = Object.keys(preferences).length > 0
+
+    if (hasServerPreferences) {
+      applySyncedPreferences(preferences)
+    } else if (owner && owner !== user.id) {
+      // 同一浏览器切换账号时，不沿用上一个账号的本机偏好。
+      setModel(DEFAULT_MODEL)
+      setEffort(DEFAULT_EFFORT)
+      setLocation(null)
+      setTtsVoice('stella')
+      setSearch(false)
+    } else if ((!owner && hasLocalSyncedSettings()) || owner === user.id) {
+      // 升级迁移或服务端记录丢失：用当前本机设置补一次完整快照。
+      write(KEYS.preferencesOwner, user.id)
+      preferenceSyncEnabled = true
+      await pushPreferences()
+      return
+    }
+
+    write(KEYS.preferencesOwner, user.id)
+    preferenceSyncEnabled = true
+  } catch {
+    // 读取失败时继续使用本机设置，但暂不上传，避免覆盖服务端数据。
+  }
+}
+
 export const setLocale = (locale: Locale) => {
   write(KEYS.locale, locale)
   useSettings.setState({ locale })
@@ -137,6 +262,7 @@ export const setLocation = (value: UserLocation | null) => {
   const location = normalizeLocation(value)
   write(KEYS.location, location ? JSON.stringify(location) : null)
   useSettings.setState({ location })
+  schedulePreferenceSync()
 }
 
 export const setThemePreference = (themePreference: ThemePreference) => {
@@ -147,6 +273,7 @@ export const setThemePreference = (themePreference: ThemePreference) => {
 export const setTtsVoice = (ttsVoice: TtsVoice) => {
   write(KEYS.ttsVoice, ttsVoice)
   useSettings.setState({ ttsVoice })
+  schedulePreferenceSync()
 }
 
 export const setApiKey = (apiKey: string | null) => {
@@ -157,16 +284,19 @@ export const setApiKey = (apiKey: string | null) => {
 export const setModel = (model: ChatModel) => {
   write(KEYS.model, model)
   useSettings.setState({ model })
+  schedulePreferenceSync()
 }
 
 export const setEffort = (effort: ReasoningEffort) => {
   write(KEYS.effort, effort)
   useSettings.setState({ effort })
+  schedulePreferenceSync()
 }
 
 export const setSearch = (search: boolean) => {
   write(KEYS.search, String(search))
   useSettings.setState({ search })
+  schedulePreferenceSync()
 }
 
 export const setSiderCollapsed = (siderCollapsed: boolean) => {

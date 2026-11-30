@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { setApiKey } from '../../services/settings.js'
+import { loadUserPreferences, setApiKey } from '../../services/settings.js'
 import styles from './AuthGate.module.css'
 
 type User = { id: string; username: string; mustChangePassword: boolean }
@@ -46,6 +46,7 @@ export const AuthGate = ({ children }: { children: ReactNode }) => {
         return
       }
       await loadServerSettings()
+      await loadUserPreferences(result.user)
       setPhase('ready')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -81,6 +82,7 @@ export const AuthGate = ({ children }: { children: ReactNode }) => {
       } else {
         try {
           await loadServerSettings()
+          await loadUserPreferences(result.user)
         } catch (reason) {
           if (String(reason).includes('(401)')) {
             throw new Error(
@@ -123,6 +125,9 @@ export const AuthGate = ({ children }: { children: ReactNode }) => {
       setPassword('')
       setNewPassword('')
       await loadServerSettings()
+      if (user) {
+        await loadUserPreferences(user)
+      }
       setPhase('ready')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))

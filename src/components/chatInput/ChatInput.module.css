@@ -343,3 +343,42 @@
     cursor: not-allowed;
   }
 }
+
+/* 窄屏：搜索只保留图标，模型按钮收窄，避免左右两组在底部重叠 */
+@media (max-width: 560px) {
+  .functionRow {
+    gap: 4px;
+    padding: 10px;
+  }
+
+  .toggles {
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  .toggle {
+    padding: 0 10px;
+  }
+
+  .toggles .toggleLabel {
+    display: none;
+  }
+
+  .modelToggle {
+    max-width: 132px;
+  }
+
+  .right {
+    gap: 2px;
+  }
+
+  .sendButton {
+    margin-left: 2px;
+  }
+}
+
+@media (max-width: 380px) {
+  .modelToggle {
+    max-width: 106px;
+  }
+}
