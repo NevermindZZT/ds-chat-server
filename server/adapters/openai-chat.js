@@ -150,10 +150,14 @@ const toTools = (tools) =>
       },
     }))
 
-const reasoningEffort = (body) => {
+/**
+ * 思考等级：主对话关闭思考时不发送该字段，避免严格的网关拒绝未知取值；
+ * 标题这类辅助请求单独发送 none，让思考型模型把预算留给正文。
+ */
+const reasoningEffort = (body, model) => {
   const effort = body?.output_config?.effort
   if (!effort || effort === 'off' || body?.thinking?.type === 'disabled') {
-    return null
+    return body?.title?.enabled === true && model.reasoning.includes('off') ? 'none' : null
   }
   return effort === 'max' ? 'high' : effort
 }
@@ -164,7 +168,7 @@ const buildPayload = async (body, provider, model, stream) => {
     model,
   })
   const tools = toTools(body.tools)
-  const effort = reasoningEffort(body)
+  const effort = reasoningEffort(body, model)
   return {
     model: model.id,
     messages,
