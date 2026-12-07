@@ -51,6 +51,8 @@ Plugin versions through 0.2.2 could write credential record keys with the invali
 
 The panel reports the active session to the host from the embedded page, so import follows whichever conversation is open in the iframe.
 
+面板在聊天页面就绪前显示加载骨架（转圈 + 「正在加载 Chat 界面…」），超过几秒后补充一句提示，因此首次打开不会出现没有反馈的空白；Chat 页面自身也在 HTML 里内联了首屏骨架，独立打开时同样有反馈。
+
 ## DSH Chat agent preset / DSH Chat 预设
 
 The bundle also supplies a separate **Chat** agent preset (`chat`). Select it when creating a DSH conversation; it does not replace Standard, change the default preset, or change the Chat Server website's own conversations. Existing sessions keep their original preset revision. This preset uses a concise complete persona, retains workspace and global instruction files, and includes compaction, `read`, `read_image`, `write`, `edit`, `glob`, `grep`, `web_search`, `web_fetch`, `ask_user_question`, and `present` when their dependencies are available. Search needs a configured and ready DSH web backend; image reads need an image-capable model and attachment storage. Required runtime context and tool schemas may still be sent to the model.

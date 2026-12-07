@@ -12,7 +12,7 @@
     "dev": "pnpm build && concurrently -k -n api,web \"pnpm dev:api\" \"pnpm dev:web\"",
     "dev:api": "node --watch server/index.js",
     "dev:web": "NODE_ENV=development rspack build --watch -c rspack.config.ts",
-    "build": "NODE_ENV=production rspack build -c rspack.config.ts",
+    "build": "NODE_ENV=production rspack build -c rspack.config.ts && node scripts/precompress.mjs",
     "start": "node server/index.js",
     "type": "tsc -p tsconfig.json",
     "lint": "oxlint src server rspack.config.ts",

@@ -31,11 +31,71 @@
         background: #151517;
         color-scheme: dark;
       }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      /* 首屏骨架：脚本下载与解析期间先给出反馈，React 首帧后由 bootSplash 淡出。 */
+      #boot-splash {
+        position: fixed;
+        z-index: 10;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        pointer-events: none;
+        background: #f8f9fb;
+        color: #8b909c;
+        font:
+          500 13px/1.4 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Roboto,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        letter-spacing: 0.02em;
+        transition: opacity 0.24s ease;
+      }
+      html[data-theme='dark'] #boot-splash {
+        background: #151517;
+        color: #8b909c;
+      }
+      #boot-splash[data-hidden='true'] {
+        opacity: 0;
+      }
+      #boot-splash .boot-spinner {
+        box-sizing: border-box;
+        width: 20px;
+        height: 20px;
+        border: 2px solid currentcolor;
+        border-right-color: transparent;
+        border-radius: 50%;
+        opacity: 0.7;
+        animation: boot-spin 0.8s linear infinite;
+      }
+      @keyframes boot-spin {
+        to {
+          transform: rotate(1turn);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-splash .boot-spinner {
+          animation-duration: 2.4s;
+        }
+      }
     </style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>DeepSeek Chat</title>
   </head>
   <body>
     <div id="root"></div>
+    <div id="boot-splash" role="status" aria-live="polite">
+      <div class="boot-spinner" aria-hidden="true"></div>
+      <div>DeepSeek Chat</div>
+    </div>
   </body>
 </html>

@@ -77,6 +77,8 @@ pnpm lint
 pnpm build
 ```
 
+`pnpm build` 额外生成 `.br`/`.gz` 预压缩副本（`scripts/precompress.mjs`），运行时由 Fastify 直接下发；`/static/*` 使用一年期强缓存，`index.html` 保持协商缓存。
+
 ### 安装 DSH 插件
 
 从 npm 安装插件：

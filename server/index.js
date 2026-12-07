@@ -1768,6 +1768,17 @@ app.post('/api/v1/tools/tts', async (request, reply) => {
 
 const distDir = path.join(ROOT, 'dist')
 await mkdir(distDir, { recursive: true })
+// 构建产物带内容哈希，可以长期强缓存并直接下发预压缩版本；index.html 仍需每次协商，
+// 以免升级后拿到旧的外壳。
+await app.register(fastifyStatic, {
+  root: path.join(distDir, 'static'),
+  prefix: '/static/',
+  decorateReply: false,
+  wildcard: true,
+  immutable: true,
+  maxAge: '365d',
+  preCompressed: true,
+})
 await app.register(fastifyStatic, {
   root: distDir,
   prefix: '/',

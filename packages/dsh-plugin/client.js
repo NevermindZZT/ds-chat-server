@@ -41,6 +41,9 @@ window.__ModuleLoader__.load({
       rightSidebarSaved: '右侧边栏设置已保存',
       rightSidebarPairRequired: '请先在插件设置中连接 Chat Server。',
       loadingChatServer: '正在连接 Chat Server…',
+      loadingPreparing: '正在准备聊天窗口…',
+      loadingFrame: '正在加载 Chat 界面…',
+      loadingSlowHint: '首次打开需要下载界面资源，请稍候。',
       remoteHint:
         '当前 DSH 通过 {host} 访问，127.0.0.1 指向你的电脑。如果 Chat Server 在同一台服务器上，请改用 {suggested}。',
       useSuggested: '使用 {suggested}',
@@ -88,6 +91,9 @@ window.__ModuleLoader__.load({
       rightSidebarSaved: 'Right-sidebar setting saved',
       rightSidebarPairRequired: 'Connect to the Chat Server in plugin settings first.',
       loadingChatServer: 'Connecting to Chat Server…',
+      loadingPreparing: 'Preparing the chat window…',
+      loadingFrame: 'Loading the chat interface…',
+      loadingSlowHint: 'The first open downloads the interface, so this can take a moment.',
       remoteHint:
         'DSH is reached via {host}, so 127.0.0.1 points to your own computer. If Chat Server runs on the same server, use {suggested}.',
       useSuggested: 'Use {suggested}',
@@ -129,6 +135,12 @@ window.__ModuleLoader__.load({
 .dcs-error{font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary);margin:0}
 .dcs-frame-wrap{position:relative;flex:1;min-height:0;background:var(--dsw-alias-bg-base)}
 .dcs-frame{display:block;width:100%;height:100%;border:0;background:var(--dsw-alias-bg-base)}
+.dcs-loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;box-sizing:border-box;padding:24px;text-align:center;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
+.dcs-loading-spinner{box-sizing:border-box;width:20px;height:20px;border:2px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 45%,transparent);border-top-color:var(--dsw-alias-brand-primary);border-radius:50%;animation:dcs-spin .8s linear infinite}
+.dcs-loading-hint{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);opacity:.8}
+.dcs-rightbar-frame-wrap{position:relative;display:flex;flex:1;min-height:0}
+@keyframes dcs-spin{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.dcs-loading-spinner{animation-duration:2.4s}}
 .dcs-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;height:100%;padding:24px;text-align:center}
 .dcs-settings{display:grid;gap:0;width:100%;min-width:0;color:var(--dsw-alias-label-primary)}
 .dcs-settings h3{margin:0;padding:0 0 6px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:22px}
@@ -493,6 +505,9 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // 聊天页面自身回报会话后即可撤掉骨架；没回报的页面最多再等这么久。
+    const FRAME_READY_GRACE_MS = 800
+
     const persistentFrame = {
       host: null,
       frame: null,
@@ -503,6 +518,7 @@ window.__ModuleLoader__.load({
       requestRevision: 0,
       appliedRevision: 0,
       reloading: false,
+      ready: false,
     }
 
     const sessionListeners = new Set()
@@ -510,6 +526,18 @@ window.__ModuleLoader__.load({
       persistentFrame.sessionId = sessionId
       for (const listener of sessionListeners) {
         listener(sessionId)
+      }
+    }
+
+    // 聊天页面就绪前，面板用骨架遮住 iframe；否则 iframe 首帧前的解析时间就是一片空白。
+    const readyListeners = new Set()
+    function markFrameReady(ready) {
+      if (persistentFrame.ready === ready) {
+        return
+      }
+      persistentFrame.ready = ready
+      for (const listener of readyListeners) {
+        listener(ready)
       }
     }
 
@@ -527,6 +555,7 @@ window.__ModuleLoader__.load({
         return
       }
       updateFrameSession(typeof event.data.sessionId === 'string' ? event.data.sessionId : '')
+      markFrameReady(true)
     }
 
     function requestFrameSession() {
@@ -552,7 +581,17 @@ window.__ModuleLoader__.load({
       frame.allow = 'clipboard-read; clipboard-write; microphone'
       frame.style.cssText = 'display:block;width:100%;height:100%;border:0;background:transparent'
       frame.addEventListener('load', () => {
-        if (persistentFrame.frame === frame) requestFrameSession()
+        if (persistentFrame.frame !== frame) {
+          return
+        }
+        requestFrameSession()
+        // 聊天页面在 React 首次提交后会主动回报会话；没回报的页面（错误页、旧版本）
+        // 不能一直挡住面板，所以过了宽限期就直接显示 iframe 本身。
+        setTimeout(() => {
+          if (persistentFrame.frame === frame) {
+            markFrameReady(true)
+          }
+        }, FRAME_READY_GRACE_MS)
       })
       return frame
     }
@@ -578,6 +617,7 @@ window.__ModuleLoader__.load({
       if (target.revision !== overlay.requestRevision) return overlay
       if (overlay.frame.getAttribute('src') !== target.src || overlay.appliedRevision !== target.revision) {
         updateFrameSession('')
+        markFrameReady(false)
         // A new browsing context forces a document load even when only the
         // token fragment changed or the URL is identical.
         const nextFrame = createChatFrame()
@@ -664,7 +704,17 @@ window.__ModuleLoader__.load({
       const [src, setSrc] = React.useState('')
       const [error, setError] = React.useState('')
       const [loading, setLoading] = React.useState(true)
+      const [frameLoaded, setFrameLoaded] = React.useState(false)
       const [attempt, setAttempt] = React.useState(0)
+      React.useEffect(() => {
+        setFrameLoaded(false)
+        if (!src) {
+          return undefined
+        }
+        // 框架被浏览器拦下时不会触发 load，超时后直接显示框架本身。
+        const timer = setTimeout(() => setFrameLoaded(true), 20_000)
+        return () => clearTimeout(timer)
+      }, [src])
       React.useEffect(() => {
         let cancelled = false
         setLoading(true)
@@ -716,12 +766,25 @@ window.__ModuleLoader__.load({
                 }, translate('retry'))
               )
             : src
-              ? h('iframe', {
-                  className: 'dcs-sidebar-frame',
-                  src,
-                  title: translate('title'),
-                  allow: 'clipboard-read; clipboard-write; microphone',
-                })
+              ? h(
+                  'div',
+                  { className: 'dcs-rightbar-frame-wrap' },
+                  h('iframe', {
+                    className: 'dcs-sidebar-frame',
+                    src,
+                    title: translate('title'),
+                    allow: 'clipboard-read; clipboard-write; microphone',
+                    onLoad: () => setFrameLoaded(true),
+                  }),
+                  frameLoaded
+                    ? null
+                    : h(
+                        'div',
+                        { className: 'dcs-loading', role: 'status', 'aria-live': 'polite' },
+                        h('span', { className: 'dcs-loading-spinner', 'aria-hidden': 'true' }),
+                        h('span', null, translate('loadingFrame'))
+                      )
+                )
               : null
       )
     }
@@ -746,6 +809,8 @@ window.__ModuleLoader__.load({
         revision: persistentFrame.appliedRevision,
       }))
       const frameSrc = frameTarget.src
+      const [frameReady, setFrameReady] = React.useState(() => persistentFrame.ready)
+      const [slowLoad, setSlowLoad] = React.useState(false)
       const slotRef = React.useRef(null)
       const mounted = React.useRef(true)
 
@@ -755,6 +820,27 @@ window.__ModuleLoader__.load({
           mounted.current = false
         }
       }, [])
+
+      React.useEffect(() => {
+        readyListeners.add(setFrameReady)
+        setFrameReady(persistentFrame.ready)
+        return () => readyListeners.delete(setFrameReady)
+      }, [])
+
+      // 加载超过几秒才补充说明，避免正常速度下出现多余的文案。
+      React.useEffect(() => {
+        if (frameReady || !baseUrl) {
+          setSlowLoad(false)
+          return undefined
+        }
+        const slow = setTimeout(() => setSlowLoad(true), 2500)
+        // 被浏览器拦下的跨站框架可能永远不触发 load，别把面板一直挡在后面。
+        const reveal = setTimeout(() => markFrameReady(true), 20_000)
+        return () => {
+          clearTimeout(slow)
+          clearTimeout(reveal)
+        }
+      }, [frameReady, baseUrl])
 
       const reload = React.useCallback(async () => {
         try {
@@ -863,6 +949,8 @@ window.__ModuleLoader__.load({
             overlay.host.style.display = 'none'
           } else {
             overlay.host.style.display = 'block'
+            // 页面就绪前保持骨架可见，避免露出还没有首帧的 iframe。
+            overlay.host.style.visibility = persistentFrame.ready ? 'visible' : 'hidden'
             overlay.host.style.left = `${rect.left}px`
             overlay.host.style.top = `${rect.top}px`
             overlay.host.style.width = `${rect.width}px`
@@ -1007,7 +1095,17 @@ window.__ModuleLoader__.load({
                 { className: 'dcs-empty' },
                 h('p', { className: 'dcs-notice' }, t('frameUnavailable'))
               )
-            : null
+            : frameReady
+              ? null
+              : h(
+                  'div',
+                  { className: 'dcs-loading', role: 'status', 'aria-live': 'polite' },
+                  h('span', { className: 'dcs-loading-spinner', 'aria-hidden': 'true' }),
+                  h('span', null, frameSrc ? t('loadingFrame') : t('loadingPreparing')),
+                  slowLoad
+                    ? h('span', { className: 'dcs-loading-hint' }, t('loadingSlowHint'))
+                    : null
+                )
         )
       )
     }
