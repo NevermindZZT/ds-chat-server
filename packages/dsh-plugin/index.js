@@ -623,10 +623,12 @@ async function importServerSession(ctx, baseUrl, remoteSessionId, workspaceId, s
   }
   try {
     Session.create(id, log.events, header)
-  } catch {
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    ctx.logger.warn(`dsh-chat-server: imported session failed DSH validation: ${reason}`)
     throw new PluginFailure(
       'invalid-session-content',
-      'The Chat Server session cannot be represented as a valid DSH Session.',
+      `The Chat Server session cannot be represented as a valid DSH Session: ${reason}`,
       422
     )
   }
@@ -1056,8 +1058,11 @@ function parseAssistantBlocks(blocks) {
       if (current.calls.length > 0) {
         push()
       }
-      if (typeof block.text === 'string' && block.text.length > 0) {
-        current.content.push({ type: 'reasoning', text: block.text })
+      // Chat Server thinking blocks keep the text in `thinking`; older exports
+      // used `text`, so accept both.
+      const thinking = typeof block.thinking === 'string' ? block.thinking : block.text
+      if (typeof thinking === 'string' && thinking.length > 0) {
+        current.content.push({ type: 'reasoning', text: thinking })
       }
       continue
     }
@@ -1124,14 +1129,19 @@ function makeServerToolCall(block) {
   } else {
     return undefined
   }
+  const id = ToolCallId(randomUUID())
+  const serialized = JSON.stringify(args)
   return {
-    id: ToolCallId(randomUUID()),
+    id,
     sourceName,
     name,
-    arguments: JSON.stringify(args),
+    arguments: serialized,
     result: undefined,
     isError: false,
     meta: undefined,
+    // The assistant content block that carries this call; without it the
+    // imported message would hold a hole and fail DSH session validation.
+    block: { type: 'tool-call', id, name, arguments: serialized },
   }
 }
 
