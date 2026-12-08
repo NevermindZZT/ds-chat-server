@@ -329,8 +329,12 @@ async function handlePluginRequest(ctx, state, request, invalidateSkills) {
           baseUrl,
           input.sessionId,
           input.workspaceId,
-          request.signal
+          request.signal,
+          { agentPreset: input.agentPreset }
         )
+        break
+      case 'presets':
+        value = await listAgentPresets(ctx)
         break
       case 'session':
         value = { session: await readRemoteSession(ctx, baseUrl, input.sessionId, request.signal) }
@@ -484,13 +488,65 @@ async function listServerSessions(ctx, baseUrl, signal) {
   })
 }
 
-async function importServerSession(ctx, baseUrl, remoteSessionId, workspaceId, signal) {
+/**
+ * Validate a requested DSH Agent preset for an imported session.
+ *
+ * The preset decides the session's tools and prompt and is frozen into the
+ * session header, so an unknown id is refused here instead of surfacing when
+ * the user first opens the conversation.
+ */
+async function resolveAgentPreset(ctx, requested) {
+  if (typeof requested !== 'string' || requested.trim() === '') {
+    return undefined
+  }
+  const id = requested.trim()
+  const presets = ctx.get('agentPresets')
+  if (presets === undefined) {
+    throw new PluginFailure(
+      'agent-preset-unavailable',
+      'This DSH runtime provides no Agent preset registry.',
+      409
+    )
+  }
+  try {
+    await presets.resolve(id)
+  } catch {
+    throw new PluginFailure(
+      'agent-preset-not-found',
+      `The DSH Agent preset "${id}" is no longer available.`,
+      409
+    )
+  }
+  return id
+}
+
+/** Agent presets an imported session may run, plus the Host default. */
+async function listAgentPresets(ctx) {
+  const presets = ctx.get('agentPresets')
+  if (presets === undefined) {
+    return { presets: [], defaultId: null }
+  }
+  const list = await presets.list()
+  return {
+    presets: list
+      .filter((preset) => typeof preset.broken !== 'string')
+      .map((preset) => ({
+        id: preset.id,
+        name: typeof preset.name === 'string' && preset.name !== '' ? preset.name : preset.id,
+        description: typeof preset.description === 'string' ? preset.description : '',
+      })),
+    defaultId: typeof presets.defaultId === 'string' ? presets.defaultId : null,
+  }
+}
+
+async function importServerSession(ctx, baseUrl, remoteSessionId, workspaceId, signal, options = {}) {
   if (typeof remoteSessionId !== 'string' || remoteSessionId.length === 0) {
     throw new PluginFailure('invalid-session-id', 'Choose a Chat Server session to import.', 400)
   }
   if (typeof workspaceId !== 'string' || workspaceId.length === 0) {
     throw new PluginFailure('invalid-workspace-id', 'Choose a DSH Workspace.', 400)
   }
+  const agentPreset = await resolveAgentPreset(ctx, options.agentPreset)
   const workspace = ctx.workspaceRegistry.get(workspaceId)
   if (workspace === undefined) {
     throw new PluginFailure(
@@ -620,6 +676,9 @@ async function importServerSession(ctx, baseUrl, remoteSessionId, workspaceId, s
     createdAt,
     cwd: workspace.path,
     isSeeded: false,
+    // The creation-time preset is a frozen header fact; DSH resumes the
+    // imported conversation under it instead of the deployment default.
+    ...(agentPreset === undefined ? {} : { agentPreset }),
   }
   try {
     Session.create(id, log.events, header)

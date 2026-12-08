@@ -67,12 +67,30 @@ function conversation() {
   }
 }
 
-function fixture() {
+const ROSTER = {
+  list: async () => [
+    { id: 'standard', name: 'Standard', description: 'General purpose' },
+    { id: 'chat', name: 'Chat', description: 'Concise chat' },
+    { id: 'broken-preset', name: 'Broken', broken: 'tool-fs: invalid config' },
+  ],
+  defaultId: 'standard',
+  async resolve(id) {
+    const known = ['standard', 'chat']
+    if (id !== undefined && !known.includes(id)) {
+      throw new Error(`Unknown agent preset "${id}"`)
+    }
+    return { id: id ?? this.defaultId }
+  },
+}
+
+function fixture(options = {}) {
   const events = []
+  const headers = []
   let handler
+  const presets = options.presets
   const ctx = {
-    get() {
-      return undefined
+    get(name) {
+      return name === 'agentPresets' ? presets : undefined
     },
     credentials: {
       async readRecord() {
@@ -95,7 +113,8 @@ function fixture() {
       },
     },
     sessionPersistence: {
-      async create() {
+      async create(header) {
+        headers.push(header)
         return {
           async append(batch) {
             events.push(...batch)
@@ -122,7 +141,18 @@ function fixture() {
   }
   apply(ctx, { baseUrl: BASE_URL })
   assert.equal(typeof handler, 'function')
-  return { events, handler }
+  return { events, headers, handler }
+}
+
+/** POST one plugin action through the Host route the browser uses. */
+async function callAction(handler, body) {
+  return handler(
+    new Request('http://localhost/api/dsh-chat-server/plugin', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  )
 }
 
 test('importing a conversation with a web search keeps valid tool-call blocks', async () => {
@@ -196,4 +226,59 @@ test('importing a conversation with a web search keeps valid tool-call blocks', 
     cwd: '/tmp/dsh-import-test',
     isSeeded: false,
   })
+})
+
+test('the preset picker gets the usable roster and the Host default', async () => {
+  const { handler } = fixture({ presets: ROSTER })
+  const response = await callAction(handler, { action: 'presets' })
+  assert.equal(response.status, 200)
+  const payload = await response.json()
+  assert.deepEqual(
+    payload.value.presets.map((preset) => preset.id),
+    ['standard', 'chat']
+  )
+  assert.equal(payload.value.presets[1].description, 'Concise chat')
+  assert.equal(payload.value.defaultId, 'standard')
+})
+
+test('a runtime without an Agent preset registry offers no choice', async () => {
+  const { handler } = fixture()
+  const payload = await (await callAction(handler, { action: 'presets' })).json()
+  assert.deepEqual(payload.value, { presets: [], defaultId: null })
+})
+
+test('the import records the chosen Agent preset in the Session header', async () => {
+  const { headers, handler } = fixture({ presets: ROSTER })
+  const session = conversation()
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => new Response(JSON.stringify(session), { status: 200 })
+  try {
+    const response = await callAction(handler, {
+      action: 'import',
+      sessionId: session.id,
+      workspaceId: 'workspace-1',
+      agentPreset: 'chat',
+    })
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).ok, true)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  assert.equal(headers.length, 1)
+  assert.equal(headers[0].agentPreset, 'chat')
+})
+
+test('an unknown Agent preset is refused before anything is written', async () => {
+  const { events, headers, handler } = fixture({ presets: ROSTER })
+  const response = await callAction(handler, {
+    action: 'import',
+    sessionId: conversation().id,
+    workspaceId: 'workspace-1',
+    agentPreset: 'missing-preset',
+  })
+  assert.equal(response.status, 409)
+  const payload = await response.json()
+  assert.equal(payload.error.code, 'agent-preset-not-found')
+  assert.equal(headers.length, 0)
+  assert.equal(events.length, 0)
 })

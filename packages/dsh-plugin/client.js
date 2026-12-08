@@ -47,6 +47,8 @@ window.__ModuleLoader__.load({
       remoteHint:
         '当前 DSH 通过 {host} 访问，127.0.0.1 指向你的电脑。如果 Chat Server 在同一台服务器上，请改用 {suggested}。',
       useSuggested: '使用 {suggested}',
+      agentPreset: 'DSH 会话模式',
+      agentPresetPlaceholder: '使用默认预设',
       workspace: '导入到 DSH Workspace',
       chooseWorkspace: '选择 Workspace',
       noWorkspaces: '当前没有可用的 DSH Workspace。',
@@ -97,6 +99,8 @@ window.__ModuleLoader__.load({
       remoteHint:
         'DSH is reached via {host}, so 127.0.0.1 points to your own computer. If Chat Server runs on the same server, use {suggested}.',
       useSuggested: 'Use {suggested}',
+      agentPreset: 'DSH session mode',
+      agentPresetPlaceholder: 'Use the default preset',
       workspace: 'Import into DSH Workspace',
       chooseWorkspace: 'Choose a Workspace',
       noWorkspaces: 'No DSH Workspaces are available.',
@@ -116,6 +120,7 @@ window.__ModuleLoader__.load({
 .dcs-title{font-size:13px;font-weight:600;margin:0;color:var(--dsw-alias-label-primary)}
 .dcs-badge{font-size:12px;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l2);border-radius:999px;padding:2px 8px}
 .dcs-badge-on{color:var(--dsw-alias-state-success-primary);border-color:var(--dsw-alias-state-success-primary)}
+.dcs-bar-label{font-size:12px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .dcs-spacer{flex:1}
 .dcs-btn{font:inherit;font-size:13px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px 12px;cursor:pointer;white-space:nowrap}
 .dcs-btn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2)}
@@ -572,7 +577,51 @@ window.__ModuleLoader__.load({
       status: null,
       workspaces: [],
       workspaceId: '',
+      presets: [],
+      presetId: '',
       showRightSidebar: true,
+    }
+
+    // The Client context registered by apply(); null until the plugin is applied.
+    let pluginContext = null
+
+    /**
+     * Make an imported Session visible in DSH and open it.
+     *
+     * Imported Sessions are written without a live Agent, so the Session list
+     * learns about them only by reloading. Navigation is a separate optional
+     * capability: without it the import still succeeds and the notice stays.
+     */
+    async function revealImportedSession(sessionId) {
+      if (pluginContext === null || typeof sessionId !== 'string' || sessionId === '') {
+        return false
+      }
+      let sessions
+      let uiWorkspace
+      try {
+        sessions = pluginContext.get('sessions')
+      } catch {
+        sessions = undefined
+      }
+      try {
+        uiWorkspace = pluginContext.get('uiWorkspace')
+      } catch {
+        uiWorkspace = undefined
+      }
+      try {
+        await sessions?.refresh?.()
+      } catch {
+        pluginContext.logger?.warn?.('dsh-chat-server: Session list refresh failed')
+      }
+      if (uiWorkspace === undefined || typeof uiWorkspace.openSession !== 'function') {
+        return false
+      }
+      try {
+        uiWorkspace.openSession(sessionId)
+        return true
+      } catch {
+        return false
+      }
     }
 
     function createChatFrame() {
@@ -797,6 +846,8 @@ window.__ModuleLoader__.load({
       const [sessionId, setSessionId] = React.useState(() => persistentFrame.sessionId)
       const [workspaces, setWorkspaces] = React.useState(() => panelCache.workspaces)
       const [workspaceId, setWorkspaceId] = React.useState(() => panelCache.workspaceId)
+      const [presets, setPresets] = React.useState(() => panelCache.presets)
+      const [presetId, setPresetId] = React.useState(() => panelCache.presetId)
       const [importing, setImporting] = React.useState(false)
       const [error, setError] = React.useState('')
       const [notice, setNotice] = React.useState('')
@@ -844,16 +895,18 @@ window.__ModuleLoader__.load({
 
       const reload = React.useCallback(async () => {
         try {
-          const [settings, connection, nextWorkspaces] = await Promise.all([
+          const [settings, connection, nextWorkspaces, roster] = await Promise.all([
             hostRequest('get-settings', {}),
             hostRequest('status', {}),
             hostRequest('workspaces', {}),
+            hostRequest('presets', {}).catch(() => ({ presets: [], defaultId: null })),
           ])
           if (!mounted.current) {
             return
           }
           const nextBaseUrl = String(settings?.baseUrl || '')
           const nextList = Array.isArray(nextWorkspaces) ? nextWorkspaces : []
+          const nextPresets = Array.isArray(roster?.presets) ? roster.presets : []
           setBaseUrl(nextBaseUrl)
           setStatus(connection)
           setWorkspaces(nextList)
@@ -864,11 +917,23 @@ window.__ModuleLoader__.load({
             panelCache.workspaceId = selected
             return selected
           })
+          setPresets(nextPresets)
+          setPresetId((current) => {
+            const fallback = typeof roster?.defaultId === 'string' ? roster.defaultId : ''
+            const selected = nextPresets.some((item) => item.id === current)
+              ? current
+              : nextPresets.some((item) => item.id === fallback)
+                ? fallback
+                : nextPresets[0]?.id || ''
+            panelCache.presetId = selected
+            return selected
+          })
           const showEntry = settings?.showRightSidebar !== false
           setRightSidebarEntry?.(showEntry)
           panelCache.baseUrl = nextBaseUrl
           panelCache.status = connection
           panelCache.workspaces = nextList
+          panelCache.presets = nextPresets
           setSettingsLoaded(true)
           setError('')
         } catch (reason) {
@@ -979,8 +1044,14 @@ window.__ModuleLoader__.load({
         setImporting(true)
         setError('')
         try {
-          const result = await hostRequest('import', { sessionId, workspaceId })
+          const result = await hostRequest('import', {
+            sessionId,
+            workspaceId,
+            ...(presetId ? { agentPreset: presetId } : {}),
+          })
           setNotice(t('imported', { title: result.title, workspace: result.workspace }))
+          // 导入的会话没有实时 Agent，DSH 的会话列表只能靠刷新才能感知；刷新后直接打开。
+          await revealImportedSession(result.id)
         } catch (reason) {
           setError(t('importFailed', { message: errorText(reason) }))
         } finally {
@@ -1010,6 +1081,27 @@ window.__ModuleLoader__.load({
             ? h(
                 React.Fragment,
                 null,
+                presets.length
+                  ? h(
+                      React.Fragment,
+                      null,
+                      h('span', { className: 'dcs-bar-label' }, t('agentPreset')),
+                      h(WorkspaceSelect, {
+                        value: presetId,
+                        options: presets.map((preset) => ({
+                          value: preset.id,
+                          label: preset.name,
+                        })),
+                        placeholder: t('agentPresetPlaceholder'),
+                        disabled: importing,
+                        ariaLabel: t('agentPreset'),
+                        onChange: (nextId) => {
+                          panelCache.presetId = nextId
+                          setPresetId(nextId)
+                        },
+                      })
+                    )
+                  : null,
                 workspaces.length
                   ? h(WorkspaceSelect, {
                       value: workspaceId,
@@ -1119,6 +1211,7 @@ window.__ModuleLoader__.load({
           return () => window.removeEventListener('message', handleFrameMessage)
         }, 'dsh-chat-server: frame session tracking')
         const t = ctx.locale.bind(NS)
+        pluginContext = ctx
 
         // The right sidebar is optional: every step below is guarded so a missing
         // service or slot can never take the rest of this plugin down with it.

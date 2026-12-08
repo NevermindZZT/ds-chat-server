@@ -47,7 +47,10 @@ Plugin versions through 0.2.2 could write credential record keys with the invali
 1. **插件 → Chat** 设置服务端地址（例如 `http://127.0.0.1:3000`），保存。
 2. 在同一页面生成一次性配对码（Chat Server 网站 **设置 → DSH 插件配对**）并点击 **连接**。地址保存在 DSH credentials；修改地址会清除配对。
 3. 左侧导航打开 **Chat**，即嵌入的网站聊天页面；首次使用在该页面登录 Chat Server。
-4. 打开一个会话后，面板顶部选择 DSH Workspace，点击 **导入当前会话**，把网站当前可见分支写入 DSH Session。
+4. 打开一个会话后，面板顶部选择 DSH Workspace 与 **DSH 会话模式**（Agent 预设），点击 **导入当前会话**，把网站当前可见分支写入 DSH Session。
+5. 导入成功后 DSH 会话列表会立即刷新，并直接打开新会话，无需手动刷新页面。
+
+导入时选择的 Agent 预设写进会话 header 的 `agentPreset`，DSH 后续续聊沿用该预设；没有 Agent 预设注册表时不显示该选项，会话按 Host 默认预设运行。
 
 The panel reports the active session to the host from the embedded page, so import follows whichever conversation is open in the iframe.
 

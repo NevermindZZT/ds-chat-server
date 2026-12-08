@@ -58,7 +58,7 @@ Compose 默认只绑定本机回环地址。若要公网访问，应通过反向
 - **上下文压缩**：在 **设置 → 通用设置** 配置自动触发比例、目标比例和保留的最近轮次；会话中使用 `/compact [指令]` 手动压缩。原始历史仍可查看，模型请求改用摘要和未压缩的新轮次。编辑或切换消息分支会使旧摘要失效。
 - **会话指标**：显示轮次、平均首字时间、平均输出 TPS、Token 总量、缓存命中率和最近一次上下文使用比例。上下文窗口按所选模型计算：DeepSeek 模型默认按 1,000,000 Token 估算，可通过 `DEEPSEEK_CONTEXT_WINDOW` 或 `CONTEXT_WINDOW_<MODEL>` 调整；自定义供应商使用设置中配置的窗口。
 - **跨站嵌入**：DSH 与 Chat Server 不同站、浏览器拦截第三方 Cookie 时，插件会申请短期浏览器 Token，让内嵌聊天仍能完成认证。
-- **DSH 插件**：`@nevermindzzt/dsh-chat-server` 在 DSH 左侧导航新增 **Chat** 入口，在 DSH 内打开 Chat Server 网站聊天页面，并提供“导入当前会话”操作。在插件设置页配置服务端地址和一次性配对码；同时注册 Chat Server 的 Skills Provider；不会向 DSH 添加模型供应商或 MCP 工具桥接。DSH 需要 MCP 请直接在 DSH 中配置，Chat Server 的 MCP 仅供网站聊天使用。
+- **DSH 插件**：`@nevermindzzt/dsh-chat-server` 在 DSH 左侧导航新增 **Chat** 入口，在 DSH 内打开 Chat Server 网站聊天页面，并提供“导入当前会话”操作：可选择 DSH 会话模式（Agent 预设），导入后自动刷新会话列表并打开新会话。在插件设置页配置服务端地址和一次性配对码；同时注册 Chat Server 的 Skills Provider；不会向 DSH 添加模型供应商或 MCP 工具桥接。DSH 需要 MCP 请直接在 DSH 中配置，Chat Server 的 MCP 仅供网站聊天使用。
 
 ## 开发
 
