@@ -30,7 +30,7 @@ const SAFE_STDIO_ENV = [
   'LC_ALL',
   'LC_CTYPE',
 ]
-const MCP_CLIENT_INFO = { name: 'deepseek-chat-server', version: '0.3.4' }
+const MCP_CLIENT_INFO = { name: 'deepseek-chat-server', version: '0.3.5' }
 
 class McpRuntimeError extends Error {
   constructor(message, code) {

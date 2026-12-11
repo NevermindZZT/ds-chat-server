@@ -1,6 +1,6 @@
 # DeepSeek Chat
 
-[![Version](https://img.shields.io/badge/version-0.3.4-blue)](https://github.com/NevermindZZT/ds-chat-server/releases)
+[![Version](https://img.shields.io/badge/version-0.3.5-blue)](https://github.com/NevermindZZT/ds-chat-server/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docker Pulls](https://img.shields.io/docker/pulls/nevermindzzt/ds-chat-server)](https://hub.docker.com/r/nevermindzzt/ds-chat-server)
 [![npm](https://img.shields.io/npm/v/@nevermindzzt/dsh-chat-server)](https://www.npmjs.com/package/@nevermindzzt/dsh-chat-server)
@@ -38,7 +38,7 @@ docker compose -f compose.hub.yaml pull
 docker compose -f compose.hub.yaml up -d
 ```
 
-`CHAT_SERVER_IMAGE_TAG` selects the image tag (default `0.3.4`; use `latest` for the newest release). Set a DeepSeek API Key in **Settings → Data**, or provide `DEEPSEEK_API_KEY` in `.env`. Custom-model search can optionally use a Tavily key from **Settings → Data → Web search** or the `TAVILY_API_KEY` environment variable. User-entered keys are encrypted at rest. SQLite, uploaded originals, Skills, and the generated encryption secret live in the persistent `chat_data` volume under `/data`.
+`CHAT_SERVER_IMAGE_TAG` selects the image tag (default `0.3.5`; use `latest` for the newest release). Set a DeepSeek API Key in **Settings → Data**, or provide `DEEPSEEK_API_KEY` in `.env`. Custom-model search can optionally use a Tavily key from **Settings → Data → Web search** or the `TAVILY_API_KEY` environment variable. User-entered keys are encrypted at rest. SQLite, uploaded originals, Skills, and the generated encryption secret live in the persistent `chat_data` volume under `/data`.
 
 The runtime image is based on Alpine and contains the compiled website, a single-file server bundle (`dist-server/server.mjs`), and only the `better-sqlite3` native files; build tools, pnpm, the DSH plugin workspace, and the rest of `node_modules` are not included. On startup the entrypoint repairs ownership of the data directory (including an existing root-owned volume or bind mount) and then runs the server as the unprivileged `node` user. The compressed image is roughly 68 MB; `docker images` may report a larger uncompressed size because the Node.js binary dominates it. If an allowlisted stdio MCP server needs pnpm or another executable not present in the image, supply a custom derived image with the required tools installed.
 
@@ -120,7 +120,7 @@ If pnpm uses a China mirror that has not synced this package yet, add the offici
 
 ```sh
 dsh plugin --profile web add @nevermindzzt/dsh-chat-server --registry=https://registry.npmjs.org
-dsh plugin --profile web add https://registry.npmjs.org/@nevermindzzt/dsh-chat-server/-/dsh-chat-server-0.3.4.tgz
+dsh plugin --profile web add https://registry.npmjs.org/@nevermindzzt/dsh-chat-server/-/dsh-chat-server-0.3.5.tgz
 ```
 
 Remove an older `@local/dsh-chat-server` bundle to avoid duplicate **Chat** entries:
@@ -150,8 +150,8 @@ Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/rele
 Configure these repository secrets first: `DOCKERHUB_USERNAME` (`NevermindZZT`), `DOCKERHUB_TOKEN` (Docker Hub access token), and `NPM_TOKEN` (npm automation token for the `@nevermindzzt` scope). The Docker Hub repository and npm scope must exist for the first release.
 
 ```sh
-git tag v0.3.4
-git push origin v0.3.4
+git tag v0.3.5
+git push origin v0.3.5
 ```
 
 ## License
