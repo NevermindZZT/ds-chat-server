@@ -15,6 +15,22 @@
           /* localStorage may be unavailable; fall back to the system preference. */
         }
         const root = document.documentElement
+        // 首屏先应用本机的内容宽度档位，避免登录后 React 接管时出现宽度跳变。
+        try {
+          const widths = {
+            compact: '720px',
+            standard: '840px',
+            wide: '1080px',
+            xwide: '1320px',
+            full: 'calc(100% - 96px)',
+          }
+          const savedWidth = localStorage.getItem('chat-demo:content-width')
+          if (widths[savedWidth] && !window.matchMedia('(max-width: 767px)').matches) {
+            root.style.setProperty('--message-list-max-width', widths[savedWidth])
+          }
+        } catch {
+          /* 宽度偏好不可用时沿用响应式默认值。 */
+        }
         root.dataset.theme = dark ? 'dark' : 'light'
         root.style.colorScheme = dark ? 'dark' : 'light'
         root.style.backgroundColor = dark ? '#151517' : '#f8f9fb'

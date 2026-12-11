@@ -5,6 +5,7 @@ const SETTING_KEY = 'uiPreferences'
 const MODEL_RE = /^[\w.:/-]{1,160}$/
 const EFFORTS = new Set(['off', 'low', 'high', 'max'])
 const VOICES = new Set(['stella', 'tide'])
+const CONTENT_WIDTHS = new Set(['auto', 'compact', 'standard', 'wide', 'xwide', 'full'])
 
 const sanitizeLocation = (value) => {
   if (value === null) {
@@ -46,6 +47,9 @@ const sanitizePreferences = (value) => {
   }
   if (typeof value.search === 'boolean') {
     preferences.search = value.search
+  }
+  if (CONTENT_WIDTHS.has(value.contentWidth)) {
+    preferences.contentWidth = value.contentWidth
   }
   if (value.location === null) {
     preferences.location = null
@@ -98,6 +102,12 @@ export const updatePreferences = async (userId, input) => {
       throw new Error('Invalid search preference.')
     }
     next.search = input.search
+  }
+  if ('contentWidth' in input) {
+    if (!CONTENT_WIDTHS.has(input.contentWidth)) {
+      throw new Error('Invalid content width preference.')
+    }
+    next.contentWidth = input.contentWidth
   }
   if ('location' in input) {
     const location = sanitizeLocation(input.location)

@@ -3,19 +3,31 @@ import type { ChatModel, ReasoningEffort } from './api/types.js'
 import type { TtsVoice } from './api/speech.js'
 import { DEFAULT_EFFORT, DEFAULT_MODEL, isModelReference, isReasoningEffort } from './models.js'
 import { normalizeLocation, type UserLocation } from './location.js'
+import {
+  applyContentWidth,
+  CONTENT_WIDTH_KEY,
+  isContentWidth,
+  watchContentWidth,
+  type ContentWidth,
+} from '../app/contentWidth.js'
 
 export type Locale = 'zh-CN' | 'en-US'
 
 /** 主题偏好；默认跟随系统 */
 export type ThemePreference = 'light' | 'dark' | 'system'
 
-/** 本机设置，存 localStorage：语言、主题、位置、朗读音色、默认模型与思考等级、智能搜索开关、侧边栏收起状态 */
+/**
+ * 本机设置，存 localStorage：语言、主题、位置、朗读音色、默认模型与思考等级、智能搜索开关、
+ * 内容宽度、侧边栏收起状态；其中模型、思考等级、位置、朗读音色、搜索与内容宽度按账号同步。
+ */
 type Settings = {
   apiKey: string | null
   locale: Locale
   themePreference: ThemePreference
   location: UserLocation | null
   ttsVoice: TtsVoice
+  /** 聊天内容列最大宽度档位；auto 沿用响应式默认值 */
+  contentWidth: ContentWidth
   /** 新会话默认模型；已在会话内选择过的模型覆盖它 */
   model: ChatModel
   /** 新会话默认思考等级；off 表示关闭思考 */
@@ -35,6 +47,7 @@ const KEYS = {
   /** 旧版只有深度思考开关，用于迁移 */
   legacyThinking: 'chat-demo:thinking',
   search: 'chat-demo:search',
+  contentWidth: CONTENT_WIDTH_KEY,
   siderCollapsed: 'chat-demo:sider-collapsed',
   /** 记录本地偏好属于哪个账号，避免切换账号时泄漏上一账号的设置 */
   preferencesOwner: 'chat-demo:preferences-owner',
@@ -100,6 +113,11 @@ const initialThemePreference = (): ThemePreference => {
 /** 未保存过时使用服务端默认音色 stella（海星） */
 const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide' : 'stella')
 
+const initialContentWidth = (): ContentWidth => {
+  const saved = read(KEYS.contentWidth)
+  return isContentWidth(saved) ? saved : 'auto'
+}
+
 const initialModel = (): ChatModel => {
   const saved = read(KEYS.model)
   return isModelReference(saved) ? saved : DEFAULT_MODEL
@@ -124,6 +142,7 @@ export const useSettings = create<Settings>(() => ({
   model: initialModel(),
   effort: initialEffort(),
   search: read(KEYS.search) === 'true',
+  contentWidth: initialContentWidth(),
   siderCollapsed: read(KEYS.siderCollapsed) === 'true',
 }))
 
@@ -137,6 +156,7 @@ type SyncedPreferences = {
   location: UserLocation | null
   ttsVoice: TtsVoice
   search: boolean
+  contentWidth: ContentWidth
 }
 
 let preferenceSyncEnabled = false
@@ -150,11 +170,12 @@ const syncedSnapshot = (): SyncedPreferences => {
     location: state.location,
     ttsVoice: state.ttsVoice,
     search: state.search,
+    contentWidth: state.contentWidth,
   }
 }
 
 const hasLocalSyncedSettings = () =>
-  [KEYS.model, KEYS.effort, KEYS.location, KEYS.ttsVoice, KEYS.search].some(
+  [KEYS.model, KEYS.effort, KEYS.location, KEYS.ttsVoice, KEYS.search, KEYS.contentWidth].some(
     (key) => read(key) !== null
   )
 
@@ -206,6 +227,9 @@ const applySyncedPreferences = (preferences: Record<string, unknown>) => {
   if (typeof preferences.search === 'boolean') {
     setSearch(preferences.search)
   }
+  if (isContentWidth(preferences.contentWidth)) {
+    setContentWidth(preferences.contentWidth)
+  }
 }
 
 /**
@@ -238,6 +262,7 @@ export const loadUserPreferences = async (user: { id: string }) => {
       setLocation(null)
       setTtsVoice('stella')
       setSearch(false)
+      setContentWidth('auto')
     } else if ((!owner && hasLocalSyncedSettings()) || owner === user.id) {
       // 升级迁移或服务端记录丢失：用当前本机设置补一次完整快照。
       write(KEYS.preferencesOwner, user.id)
@@ -299,7 +324,18 @@ export const setSearch = (search: boolean) => {
   schedulePreferenceSync()
 }
 
+export const setContentWidth = (contentWidth: ContentWidth) => {
+  write(KEYS.contentWidth, contentWidth)
+  applyContentWidth(contentWidth)
+  useSettings.setState({ contentWidth })
+  schedulePreferenceSync()
+}
+
 export const setSiderCollapsed = (siderCollapsed: boolean) => {
   write(KEYS.siderCollapsed, String(siderCollapsed))
   useSettings.setState({ siderCollapsed })
 }
+
+// 首屏按本机档位应用内容宽度，登录后由账号偏好覆盖；跨过窄屏断点时重新计算。
+applyContentWidth(useSettings.getState().contentWidth)
+watchContentWidth(() => useSettings.getState().contentWidth)

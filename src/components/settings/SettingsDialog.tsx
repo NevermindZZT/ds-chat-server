@@ -27,6 +27,7 @@ import { useChatStore } from '../../services/chat/store.js'
 import { regionCodes, getRegionName, provinces } from '../../services/location.js'
 import {
   isChineseBrowser,
+  setContentWidth,
   setEffort,
   setLocale,
   setLocation,
@@ -43,6 +44,7 @@ import {
   useModels,
 } from '../../services/models.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
+import { CONTENT_WIDTHS, type ContentWidth } from '../../app/contentWidth.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
 import { Select } from '../base/Select.js'
@@ -134,6 +136,7 @@ const SettingsContent = ({
             <>
               <ThemeSetting />
               <LocaleSetting />
+              <ContentWidthSetting />
               <ModelSetting />
               <TtsVoiceSetting />
               <LocationSetting />
@@ -331,6 +334,39 @@ const LocaleSetting = () => {
             { value: 'en-US', label: t('settingsLocaleEnUS'), lang: 'en' },
           ]}
           onChange={setLocale}
+        />
+      }
+    />
+  )
+}
+
+const CONTENT_WIDTH_LABEL_KEYS: Record<ContentWidth, TranslationKey> = {
+  auto: 'contentWidthAuto',
+  compact: 'contentWidthCompact',
+  standard: 'contentWidthStandard',
+  wide: 'contentWidthWide',
+  xwide: 'contentWidthXwide',
+  full: 'contentWidthFull',
+}
+
+/** 聊天内容列宽度档位；窄屏始终使用自适应布局 */
+const ContentWidthSetting = () => {
+  const t = useTranslate()
+  const contentWidth = useSettings((state) => state.contentWidth)
+  return (
+    <SettingCell
+      label={t('settingsContentWidth')}
+      description={t('settingsContentWidthHint')}
+      status={null}
+      action={
+        <Select
+          ariaLabel={t('settingsContentWidth')}
+          value={contentWidth}
+          options={CONTENT_WIDTHS.map((value) => ({
+            value,
+            label: t(CONTENT_WIDTH_LABEL_KEYS[value]),
+          }))}
+          onChange={setContentWidth}
         />
       }
     />
