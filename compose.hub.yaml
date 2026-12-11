@@ -4,7 +4,9 @@ services:
     pull_policy: always
     restart: unless-stopped
     env_file:
-      - .env
+      # 允许首次部署没有 .env；变量仍可通过 shell 环境或后续创建的 .env 提供。
+      - path: .env
+        required: false
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0

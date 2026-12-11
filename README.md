@@ -21,7 +21,7 @@ docker compose pull
 docker compose up -d
 ```
 
-The published image is `nevermindzzt/ds-chat-server` (tags: `latest` and release versions). To build from source instead, run `docker compose up -d --build`. The equivalent `docker run` is:
+The published image is `nevermindzzt/ds-chat-server` (tags: `latest` and release versions). To build from source instead, run `docker compose up -d --build`. When a local npm mirror is required, build with `docker build --build-arg NPM_REGISTRY=https://registry.npmmirror.com -t ds-chat-server .`. The equivalent `docker run` is:
 
 ```sh
 docker run -d --name ds-chat-server --env-file .env \
@@ -40,7 +40,7 @@ docker compose -f compose.hub.yaml up -d
 
 `CHAT_SERVER_IMAGE_TAG` selects the image tag (default `0.3.4`; use `latest` for the newest release). Set a DeepSeek API Key in **Settings → Data**, or provide `DEEPSEEK_API_KEY` in `.env`. Custom-model search can optionally use a Tavily key from **Settings → Data → Web search** or the `TAVILY_API_KEY` environment variable. User-entered keys are encrypted at rest. SQLite, uploaded originals, Skills, and the generated encryption secret live in the persistent `chat_data` volume under `/data`.
 
-The runtime image contains the compiled website, a single-file server bundle (`dist-server/server.mjs`), and only the `better-sqlite3` native files; build tools, pnpm, the DSH plugin workspace, and the rest of `node_modules` are not included. If an allowlisted stdio MCP server needs pnpm or another executable not present in the image, supply a custom derived image with the required tools installed.
+The runtime image is based on Alpine and contains the compiled website, a single-file server bundle (`dist-server/server.mjs`), and only the `better-sqlite3` native files; build tools, pnpm, the DSH plugin workspace, and the rest of `node_modules` are not included. On startup the entrypoint repairs ownership of the data directory (including an existing root-owned volume or bind mount) and then runs the server as the unprivileged `node` user. The compressed image is roughly 68 MB; `docker images` may report a larger uncompressed size because the Node.js binary dominates it. If an allowlisted stdio MCP server needs pnpm or another executable not present in the image, supply a custom derived image with the required tools installed.
 
 The Compose port binds to loopback by default. For public access, terminate TLS at a reverse proxy, set `COOKIE_SECURE=true` and `TRUST_PROXY=true` as appropriate, and review applicable content-safety and service-provider obligations. **Stop the container before copying the SQLite data volume** so the WAL is checkpointed. Back up the complete `chat_data` volume; it contains both `chat.sqlite` and attachment files.
 

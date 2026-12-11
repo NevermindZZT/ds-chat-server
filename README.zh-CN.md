@@ -21,7 +21,7 @@ docker compose pull
 docker compose up -d
 ```
 
-发布镜像为 `nevermindzzt/ds-chat-server`（标签：`latest` 与版本号）。如需从源码构建，使用 `docker compose up -d --build`。等价的 `docker run`：
+发布镜像为 `nevermindzzt/ds-chat-server`（标签：`latest` 与版本号）。如需从源码构建，使用 `docker compose up -d --build`；需要本地 npm 镜像时可执行 `docker build --build-arg NPM_REGISTRY=https://registry.npmmirror.com -t ds-chat-server .`。等价的 `docker run`：
 
 ```sh
 docker run -d --name ds-chat-server --env-file .env \
@@ -40,7 +40,7 @@ docker compose -f compose.hub.yaml up -d
 
 `CHAT_SERVER_IMAGE_TAG` 用于选择镜像标签（默认 `0.3.4`，可设为 `latest` 使用最新发布版本）。在 **设置 → 数据管理** 配置 DeepSeek API Key，也可以在 `.env` 设置 `DEEPSEEK_API_KEY`；自定义模型的搜索还可以在 **设置 → 数据管理 → 联网搜索** 配置 Tavily Key，或设置 `TAVILY_API_KEY` 环境变量。用户输入的 API Key 会加密后保存在服务端。SQLite 数据库、上传原件、Skills 和自动生成的加密密钥都保存在持久化 `chat_data` 卷（容器内 `/data`）。
 
-运行时镜像仅包含已构建的网站、单文件服务端 bundle（`dist-server/server.mjs`）和 `better-sqlite3` 的原生文件，不包含构建工具、pnpm、DSH 插件工作区或其余 `node_modules`。如果白名单中的 stdio MCP Server 需要 pnpm 或镜像内没有的其他可执行程序，请基于发布镜像构建自定义镜像并安装所需工具。
+运行时镜像基于 Alpine，仅包含已构建的网站、单文件服务端 bundle（`dist-server/server.mjs`）和 `better-sqlite3` 的原生文件，不包含构建工具、pnpm、DSH 插件工作区或其余 `node_modules`。启动时入口脚本会修正数据目录（包括旧版 root 归属的数据卷或 bind mount）的所有者，然后以非 root 的 `node` 用户运行服务。压缩后的镜像约 68 MB；`docker images` 显示的是未压缩层大小，主要由 Node.js 二进制构成，因此会更大。如果白名单中的 stdio MCP Server 需要 pnpm 或镜像内没有的其他可执行程序，请基于发布镜像构建自定义镜像并安装所需工具。
 
 Compose 默认只绑定本机回环地址。若要公网访问，应通过反向代理提供 HTTPS，并按部署方式设置 `COOKIE_SECURE=true`、`TRUST_PROXY=true`。公开提供服务时还需评估适用的内容安全和服务提供者义务。备份时请先停止容器，确保 SQLite WAL 检查点完成，再备份**整个 `chat_data` 卷**，其中既有 `chat.sqlite` 也有附件文件。
 
