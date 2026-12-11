@@ -36,7 +36,7 @@ import {
   setUserDisabled,
   deleteUserAccount,
 } from './db.js'
-import { compactSession, readCompactionSettings } from './compaction.js'
+import { compactSession, estimateTokens, readCompactionSettings } from './compaction.js'
 import { streamDeepSeekWithMcp } from './mcp-agent.js'
 import { DEFAULT_MODEL, MODELS, contextWindowFor } from './models.js'
 import { createAdapter } from './adapters/index.js'
@@ -148,10 +148,7 @@ app.addHook('preHandler', async (request, reply) => {
     return reply.code(401).send({ error: { message: 'Please sign in to the Chat Server.' } })
   }
   request.chatUser = user
-  if (
-    user.cookieAuth &&
-    user.sessionExpiresAt - Date.now() / 1000 < SESSION_RENEW_WINDOW_SECONDS
-  ) {
+  if (user.cookieAuth && user.sessionExpiresAt - Date.now() / 1000 < SESSION_RENEW_WINDOW_SECONDS) {
     reply.header('set-cookie', await createSessionCookie(user))
   }
   if (
@@ -274,9 +271,7 @@ app.post('/api/v1/auth/login', async (request, reply) => {
   return { user }
 })
 
-app.post('/api/v1/auth/browser-session', async (request) =>
-  issueBrowserToken(request.chatUser.id)
-)
+app.post('/api/v1/auth/browser-session', async (request) => issueBrowserToken(request.chatUser.id))
 
 const requireAdmin = (request, reply) => {
   if (request.chatUser.role !== 'admin') {
@@ -328,7 +323,6 @@ app.post('/api/v1/auth/change-password', async (request, reply) => {
   )
   return { ok: true }
 })
-
 
 app.get('/api/v1/users', async (request, reply) => {
   if (!requireAdmin(request, reply)) {
@@ -459,11 +453,7 @@ app.post('/api/v1/settings/search/probe', async (request, reply) => {
   try {
     return await probeSearchBackend(request.chatUser.id)
   } catch (error) {
-    return errorResponse(
-      reply,
-      400,
-      error instanceof Error ? error.message : 'Search test failed.'
-    )
+    return errorResponse(reply, 400, error instanceof Error ? error.message : 'Search test failed.')
   }
 })
 
@@ -748,14 +738,11 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
   const searchBackend =
     resolved.kind === 'deepseek' ? null : await resolveSearchBackend(request.chatUser.id)
   const webToolsAvailable = Boolean(searchBackend) && resolved.model.search !== 'none'
-  const builtinTools = webToolsAvailable
-    ? builtinToolDefinitions({ search: searchEnabled })
-    : []
+  const builtinTools = webToolsAvailable ? builtinToolDefinitions({ search: searchEnabled }) : []
   const builtinRunner = webToolsAvailable
     ? createBuiltinRunner(searchBackend, { search: searchEnabled })
     : null
-  const providerBody =
-    resolved.kind === 'deepseek' ? body : { ...body, tools: [] }
+  const providerBody = resolved.kind === 'deepseek' ? body : { ...body, tools: [] }
   const adapter =
     resolved.kind === 'deepseek'
       ? null
@@ -764,12 +751,7 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
   const generationId = randomUUID()
   await pool.query(
     'INSERT INTO generations(id,user_id,session_id,model,started_at) VALUES($1,$2,$3,$4,now())',
-    [
-      generationId,
-      request.chatUser.id,
-      typeof sessionId === 'string' ? sessionId : null,
-      reference,
-    ]
+    [generationId, request.chatUser.id, typeof sessionId === 'string' ? sessionId : null, reference]
   )
   const controller = new AbortController()
   request.raw.on('aborted', () => controller.abort(new Error('Client disconnected')))
@@ -779,6 +761,7 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
     }
   })
   let roundFirstContentAt = null
+  // 上下文构成只能估算：与压缩设置共用字符数启发式，界面统一带 ~ 前缀。
   const metric = {
     id: generationId,
     firstContentMs: null,
@@ -789,6 +772,11 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
     cacheCreationInputTokens: null,
     cacheReadInputTokens: null,
     contextWindow: resolved.model.contextWindow,
+    toolTimeMs: 0,
+    modelRounds: 0,
+    systemTokens: estimateTokens(body?.system ?? ''),
+    toolsTokens: estimateTokens(body?.tools ?? []),
+    messageTokens: estimateTokens(body?.messages ?? []),
     status: 'completed',
   }
   const result = await streamDeepSeekWithMcp({
@@ -805,11 +793,22 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
           builtinRunner,
         }
       : {}),
+    onContext(requestBody) {
+      // 以实际发往上游的最后一轮请求为准，包含 MCP 与内置工具的最终定义。
+      metric.systemTokens = estimateTokens(requestBody.system ?? '')
+      metric.toolsTokens = estimateTokens(requestBody.tools ?? [])
+      metric.messageTokens = estimateTokens(requestBody.messages ?? [])
+    },
+    onToolTime(durationMs) {
+      metric.toolTimeMs += durationMs
+    },
     onEvent(event) {
       const now = performance.now()
       const elapsed = Math.max(0, Math.round(now - started))
       if (event.type === 'message_start') {
         roundFirstContentAt = null
+        // 每次上游请求是一步；工具循环会在一个生成里产生多步。
+        metric.modelRounds += 1
       }
       if (
         event.type === 'content_block_delta' &&
@@ -848,7 +847,8 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
   await pool
     .query(
       `UPDATE generations SET first_content_ms=$2,duration_ms=$3,generation_time_ms=$4,input_tokens=$5,output_tokens=$6,
-      cache_creation_input_tokens=$7,cache_read_input_tokens=$8,context_window=$9,status=$10 WHERE id=$1`,
+      cache_creation_input_tokens=$7,cache_read_input_tokens=$8,context_window=$9,status=$10,
+      tool_time_ms=$11,model_rounds=$12,system_tokens=$13,tools_tokens=$14,message_tokens=$15 WHERE id=$1`,
       [
         generationId,
         metric.firstContentMs,
@@ -860,6 +860,12 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
         metric.cacheReadInputTokens,
         metric.contextWindow,
         metric.status,
+        metric.toolTimeMs,
+        // 适配器没有发出 message_start 时按一步计，避免统计为 0 步。
+        metric.modelRounds || null,
+        metric.systemTokens,
+        metric.toolsTokens,
+        metric.messageTokens,
       ]
     )
     .catch((error) =>
@@ -1147,22 +1153,64 @@ app.get('/api/v1/attachments/:attachmentId', async (request, reply) => {
 async function getSessionMetrics(userId, sessionId) {
   const { rows } = await pool.query(
     `SELECT count(*)::int AS generations,
+      coalesce(sum(coalesce(model_rounds,1)),0)::int AS steps,
+      coalesce(sum(coalesce(input_tokens,0)),0)::int AS input_tokens,
+      coalesce(sum(coalesce(output_tokens,0)),0)::int AS output_tokens,
+      coalesce(sum(coalesce(cache_read_input_tokens,0)),0)::int AS cache_read_input_tokens,
+      coalesce(sum(coalesce(cache_creation_input_tokens,0)),0)::int AS cache_creation_input_tokens,
       coalesce(sum(coalesce(input_tokens,0)+coalesce(cache_read_input_tokens,0)+coalesce(cache_creation_input_tokens,0)),0)::int AS prompt_tokens,
-      coalesce(sum(output_tokens),0)::int AS output_tokens,
-      coalesce(sum(cache_read_input_tokens),0)::int AS cache_read_input_tokens,
-      coalesce(sum(cache_creation_input_tokens),0)::int AS cache_creation_input_tokens,
+      coalesce(sum(coalesce(duration_ms,0)),0)::int AS duration_ms,
+      coalesce(sum(coalesce(tool_time_ms,0)),0)::int AS tool_time_ms,
+      coalesce(sum(coalesce(generation_time_ms,0)),0)::int AS generation_time_ms,
       avg(first_content_ms)::float AS avg_first_token_ms,
-      avg(CASE WHEN output_tokens>0 AND generation_time_ms>0 THEN output_tokens*1000.0/generation_time_ms END) AS avg_tps,
-      CASE WHEN coalesce(sum(coalesce(cache_read_input_tokens,0)+coalesce(input_tokens,0)+coalesce(cache_creation_input_tokens,0)),0)>0
-        THEN sum(coalesce(cache_read_input_tokens,0))::float*100/coalesce(sum(coalesce(cache_read_input_tokens,0)+coalesce(input_tokens,0)+coalesce(cache_creation_input_tokens,0)),1)
-        ELSE NULL END AS cache_hit_rate_pct,
       (SELECT coalesce(input_tokens,0)+coalesce(cache_read_input_tokens,0)+coalesce(cache_creation_input_tokens,0)
        FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1)::int AS current_prompt_tokens,
-      (SELECT context_window FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1) AS context_window
+      (SELECT context_window FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1) AS context_window,
+      (SELECT system_tokens FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1) AS system_tokens,
+      (SELECT tools_tokens FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1) AS tools_tokens,
+      (SELECT message_tokens FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1) AS message_tokens
      FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed'`,
     [userId, sessionId]
   )
-  return rows[0]
+  const row = rows[0] ?? {}
+  const generations = Number(row.generations ?? 0)
+  const promptTokens = Number(row.prompt_tokens ?? 0)
+  const outputTokens = Number(row.output_tokens ?? 0)
+  const cacheReadTokens = Number(row.cache_read_input_tokens ?? 0)
+  const generationTimeMs = Number(row.generation_time_ms ?? 0)
+  const durationMs = Number(row.duration_ms ?? 0)
+  const toolTimeMs = Number(row.tool_time_ms ?? 0)
+  const context =
+    row.current_prompt_tokens == null
+      ? null
+      : {
+          used: Number(row.current_prompt_tokens),
+          window: row.context_window == null ? null : Number(row.context_window),
+          system: row.system_tokens == null ? null : Number(row.system_tokens),
+          tools: row.tools_tokens == null ? null : Number(row.tools_tokens),
+          messages: row.message_tokens == null ? null : Number(row.message_tokens),
+        }
+  return {
+    generations,
+    steps: Number(row.steps ?? generations),
+    input_tokens: Number(row.input_tokens ?? 0),
+    prompt_tokens: promptTokens,
+    output_tokens: outputTokens,
+    total_tokens: promptTokens + outputTokens,
+    cache_read_input_tokens: cacheReadTokens,
+    cache_creation_input_tokens: Number(row.cache_creation_input_tokens ?? 0),
+    cache_hit_rate_pct: promptTokens > 0 ? (cacheReadTokens * 100) / promptTokens : null,
+    avg_first_token_ms: row.avg_first_token_ms == null ? null : Number(row.avg_first_token_ms),
+    tps: generationTimeMs > 0 ? (outputTokens * 1000) / generationTimeMs : null,
+    llm_time_ms: Math.max(0, durationMs - toolTimeMs),
+    tool_time_ms: toolTimeMs,
+    context,
+    // 兼容早期调用方：仍返回最近一次请求的上下文与平均速度字段。
+    current_prompt_tokens:
+      row.current_prompt_tokens == null ? null : Number(row.current_prompt_tokens),
+    context_window: row.context_window == null ? null : Number(row.context_window),
+    avg_tps: generationTimeMs > 0 ? (outputTokens * 1000) / generationTimeMs : null,
+  }
 }
 
 app.get('/api/v1/metrics/sessions/:sessionId', async (request) =>
@@ -1237,9 +1285,7 @@ app.post('/api/v1/dsh/messages', async (request, reply) => {
       request.body.tools.some((tool) => tool?.name === 'deepseek_web_search')
     const searchBackend = await resolveSearchBackend(request.chatUser.id)
     const webToolsAvailable = Boolean(searchBackend) && resolved.model.search !== 'none'
-    const adapter = createAdapter(resolved, (fileId) =>
-      loadAttachment(request.chatUser.id, fileId)
-    )
+    const adapter = createAdapter(resolved, (fileId) => loadAttachment(request.chatUser.id, fileId))
     await streamDeepSeekWithMcp({
       apiKey: resolved.apiKey,
       body: { ...request.body, tools: [] },
@@ -1248,9 +1294,7 @@ app.post('/api/v1/dsh/messages', async (request, reply) => {
       reply,
       userId: request.chatUser.id,
       openStream: adapter.openStream,
-      builtinTools: webToolsAvailable
-        ? builtinToolDefinitions({ search: searchEnabled })
-        : [],
+      builtinTools: webToolsAvailable ? builtinToolDefinitions({ search: searchEnabled }) : [],
       builtinRunner: webToolsAvailable
         ? createBuiltinRunner(searchBackend, { search: searchEnabled })
         : null,

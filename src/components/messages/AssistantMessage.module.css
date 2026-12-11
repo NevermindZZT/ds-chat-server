@@ -104,6 +104,13 @@
   opacity: 1;
 }
 
+/* 触屏设备没有悬停，历史消息的操作与用量信息保持可见。 */
+@media (hover: none) {
+  .actions {
+    opacity: 1;
+  }
+}
+
 .continueButton {
   margin-left: auto;
 }
@@ -136,4 +143,21 @@
     background-color: var(--dsw-alias-interactive-bg-hover);
     --search-row-site-logo-color: var(--dsw-alias-interactive-bg-hover);
   }
+}
+
+.endInfo {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: 8px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.time {
+  color: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 24px;
+  white-space: nowrap;
 }

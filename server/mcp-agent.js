@@ -143,6 +143,22 @@ async function* readSseEvents(stream, signal) {
   }
 }
 
+/** 累加多轮请求的计费用量；server_tool_use 计数同样按轮累加。 */
+function addUsageTotals(totals, usage) {
+  totals.input_tokens += usage.input_tokens ?? 0
+  totals.cache_creation_input_tokens += usage.cache_creation_input_tokens ?? 0
+  totals.cache_read_input_tokens += usage.cache_read_input_tokens ?? 0
+  totals.output_tokens += usage.output_tokens ?? 0
+  if (usage.server_tool_use) {
+    const previous = totals.server_tool_use ?? { web_search_requests: 0, tool_search: 0 }
+    totals.server_tool_use = {
+      web_search_requests:
+        previous.web_search_requests + (usage.server_tool_use.web_search_requests ?? 0),
+      tool_search: previous.tool_search + (usage.server_tool_use.tool_search ?? 0),
+    }
+  }
+}
+
 function callMetrics(onEvent, event) {
   if (typeof onEvent !== 'function') {
     return
@@ -553,6 +569,7 @@ async function streamOneRound({
   onEvent,
   startBrowserStream,
   includeTools,
+  usageTotals,
 }) {
   const opened = await openStream(body, signal)
   if (opened.error) {
@@ -673,6 +690,14 @@ async function streamOneRound({
         }
         case 'message_delta':
           stopReason = event.delta?.stop_reason
+          // 工具循环里每一轮都是一次完整请求；最终回答回传整轮累计用量，
+          // 浏览器才能像 DSH 一样显示这一轮真实消耗。
+          if (event.usage && usageTotals) {
+            addUsageTotals(usageTotals, event.usage)
+            if (stopReason !== 'tool_use') {
+              event = { ...event, usage: { ...usageTotals } }
+            }
+          }
           // Internal client-tool turns are not displayed as completed answers.
           if (stopReason !== 'tool_use') {
             await writeSseFrame(reply.raw, frame.event, event, signal)
@@ -752,8 +777,20 @@ async function runToolCalls({
   signal,
   mayExecute,
   maxToolRounds,
+  onToolTime,
 }) {
   const results = []
+  /** 只统计真正的工具执行时间，跳过被预算或权限挡下的调用。 */
+  const measureTool = async (run) => {
+    const startedAt = performance.now()
+    try {
+      return await run()
+    } finally {
+      if (typeof onToolTime === 'function') {
+        onToolTime(Math.max(0, Math.round(performance.now() - startedAt)))
+      }
+    }
+  }
   for (const toolUse of toolUses) {
     if (toolUse.inputError) {
       results.push({ ...toolErrorResult(toolUse, toolUse.inputError), error: toolUse.inputError })
@@ -771,7 +808,9 @@ async function runToolCalls({
         throw signal.reason ?? new Error('Tool call aborted.')
       }
       try {
-        const output = await builtinRunner(toolUse.block.name, toolUse.block.input ?? {}, signal)
+        const output = await measureTool(() =>
+          builtinRunner(toolUse.block.name, toolUse.block.input ?? {}, signal)
+        )
         if (!output || typeof output.text !== 'string') {
           throw new Error('The built-in tool returned no content.')
         }
@@ -806,7 +845,9 @@ async function runToolCalls({
     }
 
     try {
-      const result = await callMcpTool(userId, qualifiedName, toolUse.block.input, signal)
+      const result = await measureTool(() =>
+        callMcpTool(userId, qualifiedName, toolUse.block.input, signal)
+      )
       results.push(toolResultBlock(toolUse, result))
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The MCP tool call failed.'
@@ -822,9 +863,7 @@ const writeActivityBlock = (reply, index, contentBlock, signal) =>
     'message',
     { type: 'content_block_start', index, content_block: contentBlock },
     signal
-  ).then(() =>
-    writeSseFrame(reply.raw, 'message', { type: 'content_block_stop', index }, signal)
-  )
+  ).then(() => writeSseFrame(reply.raw, 'message', { type: 'content_block_stop', index }, signal))
 
 /**
  * 把内置联网工具与 MCP 工具的执行结果显示给浏览器：
@@ -921,7 +960,12 @@ async function writeToolActivityBlocks({
         await writeActivityBlock(
           reply,
           index++,
-          { type: 'web_fetch_tool_result', tool_use_id: toolUse.block.id, content, kind: 'read_link' },
+          {
+            type: 'web_fetch_tool_result',
+            tool_use_id: toolUse.block.id,
+            content,
+            kind: 'read_link',
+          },
           signal
         )
       }
@@ -961,6 +1005,8 @@ async function writeToolActivityBlocks({
  * @param {import('fastify').FastifyReply} options.reply - Fastify reply to stream to.
  * @param {string} options.userId - Authenticated user whose enabled MCP tools may be used.
  * @param {(event: object) => void} [options.onEvent] - Best-effort callback for every parsed DeepSeek SSE event, including internal tool rounds.
+ * @param {(durationMs: number) => void} [options.onToolTime] - Best-effort callback with each tool execution's wall time.
+ * @param {(requestBody: object) => void} [options.onContext] - Best-effort callback with each upstream request body, for context-size accounting.
  * @param {number} [options.maxToolRounds] - Tool rounds allowed for this answer; defaults to the user setting or deployment default.
  * @returns {Promise<{status: 'completed' | 'aborted' | 'error'}>}
  */
@@ -971,6 +1017,8 @@ export async function streamDeepSeekWithMcp({
   reply,
   userId,
   onEvent,
+  onToolTime,
+  onContext,
   openStream,
   builtinTools = [],
   builtinRunner = null,
@@ -981,7 +1029,9 @@ export async function streamDeepSeekWithMcp({
   }
   const toolRoundLimit = readToolRoundLimit(maxToolRounds)
 
-  const open = openStream ?? ((requestBody, requestSignal) => openDeepSeekStream(apiKey, requestBody, requestSignal))
+  const open =
+    openStream ??
+    ((requestBody, requestSignal) => openDeepSeekStream(apiKey, requestBody, requestSignal))
 
   let mcpTools
   try {
@@ -1026,6 +1076,12 @@ export async function streamDeepSeekWithMcp({
   let includeTools = true
   let streamStarted = false
   let activityIndex = MCP_ACTIVITY_INDEX_START
+  const usageTotals = {
+    input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 0,
+    output_tokens: 0,
+  }
 
   for (;;) {
     if (signal?.aborted) {
@@ -1041,6 +1097,13 @@ export async function streamDeepSeekWithMcp({
       tools: includeTools ? [...originalTools, ...addedTools] : originalTools,
       stream: true,
     }
+    if (typeof onContext === 'function') {
+      try {
+        onContext(requestBody)
+      } catch {
+        // Context accounting must not interrupt the stream.
+      }
+    }
 
     let round
     try {
@@ -1051,6 +1114,7 @@ export async function streamDeepSeekWithMcp({
         reply,
         onEvent,
         includeTools,
+        usageTotals,
         startBrowserStream: () => {
           if (streamStarted) {
             return false
@@ -1118,6 +1182,7 @@ export async function streamDeepSeekWithMcp({
         signal,
         mayExecute,
         maxToolRounds: toolRoundLimit,
+        onToolTime,
       })
     } catch (error) {
       if (signal?.aborted) {
@@ -1127,10 +1192,7 @@ export async function streamDeepSeekWithMcp({
         return { status: 'aborted' }
       }
       toolResults = round.toolUses.map((toolUse) =>
-        toolErrorResult(
-          toolUse,
-          error instanceof Error ? error.message : 'The tool call failed.'
-        )
+        toolErrorResult(toolUse, error instanceof Error ? error.message : 'The tool call failed.')
       )
     }
     activityIndex = await writeToolActivityBlocks({

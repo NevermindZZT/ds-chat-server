@@ -79,6 +79,8 @@ export type AssistantMessage = MessageBranch & {
   id: string
   role: 'assistant'
   createdAt: number
+  /** 本轮结束（完成、停止或出错）的时间；旧数据缺省，界面不显示结束时间。 */
+  endedAt?: number
   /** 未记录模型时为 null，续写使用当前默认模型。 */
   model: ChatModel | null
   /** 本轮思考等级；旧数据缺省时按 thinking 推断 */

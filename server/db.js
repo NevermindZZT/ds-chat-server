@@ -141,6 +141,11 @@ export async function initializeDatabase() {
       cache_creation_input_tokens INTEGER,
       cache_read_input_tokens INTEGER,
       context_window INTEGER,
+      tool_time_ms INTEGER,
+      model_rounds INTEGER,
+      system_tokens INTEGER,
+      tools_tokens INTEGER,
+      message_tokens INTEGER,
       status TEXT NOT NULL DEFAULT 'running'
     );
     CREATE INDEX IF NOT EXISTS generations_session_idx ON generations(user_id, session_id, started_at DESC);
@@ -177,9 +182,21 @@ export async function initializeDatabase() {
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
   `)
-  const generationColumns = mainDatabase.pragma('table_info(generations)')
-  if (!generationColumns.some((column) => column.name === 'generation_time_ms')) {
-    mainDatabase.exec('ALTER TABLE generations ADD COLUMN generation_time_ms INTEGER')
+  // 指标列只增不改；旧库按需补齐，统计时缺省值按 0/1 处理。
+  const generationColumns = new Set(
+    mainDatabase.pragma('table_info(generations)').map((column) => column.name)
+  )
+  for (const [name, type] of [
+    ['generation_time_ms', 'INTEGER'],
+    ['tool_time_ms', 'INTEGER'],
+    ['model_rounds', 'INTEGER'],
+    ['system_tokens', 'INTEGER'],
+    ['tools_tokens', 'INTEGER'],
+    ['message_tokens', 'INTEGER'],
+  ]) {
+    if (!generationColumns.has(name)) {
+      mainDatabase.exec(`ALTER TABLE generations ADD COLUMN ${name} ${type}`)
+    }
   }
   const userColumns = mainDatabase.pragma('table_info(users)')
   if (!userColumns.some((column) => column.name === 'role')) {
@@ -206,7 +223,9 @@ const hashPassword = async (password) => {
 async function ensureAdminAccount() {
   const desired = (process.env.ADMIN_USERNAME ?? 'admin').trim()
   if (!USERNAME_RE.test(desired)) {
-    throw new Error('ADMIN_USERNAME must contain 3–64 letters, numbers, dots, underscores, or hyphens.')
+    throw new Error(
+      'ADMIN_USERNAME must contain 3–64 letters, numbers, dots, underscores, or hyphens.'
+    )
   }
   const admins = await pool.query(
     "SELECT id,username FROM users WHERE role='admin' ORDER BY created_at"
@@ -239,9 +258,7 @@ async function ensureAdminAccount() {
     return
   }
   // 已有数据但没有匹配账号：升级旧库时提升最早创建的账号，绝不静默新建重复管理员。
-  const oldest = await pool.query(
-    'SELECT id,username FROM users ORDER BY created_at LIMIT 1'
-  )
+  const oldest = await pool.query('SELECT id,username FROM users ORDER BY created_at LIMIT 1')
   await pool.query("UPDATE users SET role='admin' WHERE id=$1", [oldest.rows[0].id])
   process.stderr.write(
     `ADMIN_USERNAME=${desired} does not match an existing account; promoted ${oldest.rows[0].username} to administrator. Set ADMIN_USERNAME=${oldest.rows[0].username} to make this explicit.\n`
@@ -293,10 +310,10 @@ export async function changeCredentials(userId, currentPassword, nextUsername, n
         message: 'Username must contain 3–64 letters, numbers, dots, underscores, or hyphens.',
       }
     }
-    const { rows: taken } = await pool.query(
-      'SELECT id FROM users WHERE username=$1 AND id<>$2',
-      [username, userId]
-    )
+    const { rows: taken } = await pool.query('SELECT id FROM users WHERE username=$1 AND id<>$2', [
+      username,
+      userId,
+    ])
     if (taken[0]) {
       return { ok: false, message: 'That username is already in use.' }
     }
@@ -311,7 +328,6 @@ export async function changeCredentials(userId, currentPassword, nextUsername, n
   }
   return { ok: true, username, role: current.role }
 }
-
 
 const normalizeAccount = (row) => ({
   id: row.id,

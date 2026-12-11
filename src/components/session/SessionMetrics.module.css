@@ -1,39 +1,40 @@
+/* 输入框下方的会话统计：左侧用量胶囊，右侧上下文环形指示。 */
+
 .metrics {
+  display: flex;
+  align-items: center;
+  /* 统计整体居中；不拉开两端，避免中间出现大段空白。 */
+  justify-content: center;
+  gap: 6px;
+  align-self: stretch;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 0 4px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.pills {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  align-self: stretch;
-  gap: 6px 16px;
-  box-sizing: border-box;
-  min-height: 30px;
-  padding: 6px 12px 2px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 16px;
+  gap: 2px;
+  min-width: 0;
 }
 
-.metrics span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
+.sep {
+  margin: 0 6px;
+  color: var(--dsw-alias-label-dimmed);
 }
 
-.metrics b {
-  color: var(--dsw-alias-label-secondary);
-  font-weight: 500;
+.contextFigures {
+  font-variant-numeric: tabular-nums;
 }
 
-.icon {
-  flex-shrink: 0;
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.context {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.contextPanel {
+  width: min(264px, calc(100vw - 24px));
+  min-width: 0;
 }
 
 .ring {
@@ -43,22 +44,95 @@
 
 .ringTrack {
   fill: none;
-  stroke: var(--dsw-alias-border-l1);
+  stroke: var(--dsw-alias-border-l3);
   stroke-width: 2;
 }
 
 .ringFill {
   fill: none;
-  stroke: var(--dsw-alias-brand-primary);
+  stroke: var(--dsw-alias-label-tertiary);
   stroke-width: 2;
   stroke-linecap: round;
   transition: stroke-dashoffset 180ms ease;
 }
 
+.bar {
+  display: flex;
+  gap: 1px;
+  margin: 10px 0 12px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  overflow: hidden;
+}
+
+.segment {
+  flex: none;
+  min-width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--dsw-alias-label-tertiary);
+}
+
+.system {
+  background: var(--dsw-static-neutral-bluish-400);
+}
+
+.tools {
+  background: var(--dsw-static-amber-500);
+}
+
+.messages {
+  background: var(--dsw-static-blue-500);
+}
+
+.rows {
+  margin: 6px 0 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.row dt {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.row dd {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.swatch {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--dsw-alias-label-tertiary);
+}
+
 @media not all and (min-width: 768px) {
   .metrics {
-    gap: 4px 10px;
-    padding: 5px 8px 1px;
-    font-size: 10px;
+    padding: 0 2px;
+    font-size: 12px;
+  }
+
+  .pills {
+    gap: 0;
+  }
+
+  /* 窄屏只留主读数，TPS 与缓存命中去浮窗里看，避免统计行折成两行。 */
+  .secondary {
+    display: none;
   }
 }

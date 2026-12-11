@@ -594,10 +594,7 @@ export const IconMcpOutline16 = () => (
 
 export const IconSkillOutline16 = () => (
   <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path
-      d="M8 1.6 9.6 6l4.4 1.6L9.6 9.2 8 13.6 6.4 9.2 2 7.6 6.4 6 8 1.6Z"
-      fill="currentColor"
-    />
+    <path d="M8 1.6 9.6 6l4.4 1.6L9.6 9.2 8 13.6 6.4 9.2 2 7.6 6.4 6 8 1.6Z" fill="currentColor" />
     <circle cx="13" cy="12.8" r="1.3" fill="currentColor" opacity="0.7" />
   </svg>
 )
@@ -611,5 +608,18 @@ export const IconPlugOutline16 = () => (
       strokeLinecap="round"
       strokeLinejoin="round"
     />
+  </svg>
+)
+
+export const IconGaugeOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M2.4 11.6a6.1 6.1 0 1 1 11.2 0"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+    />
+    <path d="M8 8.6 10.4 6.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    <circle cx="8" cy="9.1" r="1.1" fill="currentColor" />
   </svg>
 )
