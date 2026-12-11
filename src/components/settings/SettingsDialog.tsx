@@ -50,6 +50,7 @@ import { showToast } from '../base/toastState.js'
 import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
 import { AccountSetting } from './AccountSetting.js'
 import { ContextCompactionSetting } from './ContextCompactionSetting.js'
+import { ToolLimitSetting } from './ToolLimitSetting.js'
 import { ExtensionsSetting } from './ExtensionsSetting.js'
 import { ProvidersSetting } from './ProvidersSetting.js'
 import { SearchSetting } from './SearchSetting.js'
@@ -137,6 +138,7 @@ const SettingsContent = ({
               <TtsVoiceSetting />
               <LocationSetting />
               <ContextCompactionSetting />
+              <ToolLimitSetting />
             </>
           ) : section === 'account' ? (
             <AccountSetting />

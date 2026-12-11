@@ -201,6 +201,16 @@ const applyNumberedCitations = (
     .join('')
 }
 
+/**
+ * 模型偶尔把工具调用写成标记文本而不是工具块；旧会话里已保存的记录在渲染前统一摘掉，
+ * 避免标记被当成正文或 HTML 显示。
+ */
+const DSML_SPAN =
+  /<\s*[｜|]\s*DSML\s*[｜|][\s\S]*?(?:<\s*\/\s*[｜|]\s*DSML\s*[｜|]\s*calls\s*>|$)/gi
+
+const stripToolMarkup = (text: string) =>
+  text.includes('DSML') ? text.replace(DSML_SPAN, '') : text
+
 const joinTextBlocks = (
   blocks: { text: string; citations?: TextCitation[] }[],
   registry: SourceRegistry,
@@ -209,7 +219,8 @@ const joinTextBlocks = (
   let markdown = ''
   let text = ''
   for (const block of blocks) {
-    text += block.text
+    const raw = stripToolMarkup(block.text)
+    text += raw
     const indexes = new Set<number>()
     for (const citation of block.citations ?? []) {
       const source = registry.add(citation.url, citation.title, null)
@@ -217,12 +228,12 @@ const joinTextBlocks = (
         indexes.add(source.index)
       }
     }
-    const body = indexes.size > 0 ? block.text.trimEnd() : block.text
+    const body = indexes.size > 0 ? raw.trimEnd() : raw
     markdown += applyNumberedCitations(body, numberedSources, registry)
     for (const index of indexes) {
       markdown += `[citation:${index}]`
     }
-    markdown += block.text.slice(body.length)
+    markdown += raw.slice(body.length)
   }
   return { markdown, text }
 }
@@ -299,12 +310,16 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
       return
     }
     if (block.type === 'thinking') {
-      // 相邻思考块沿用同一个圆点和 Markdown；原始块与签名不变。
+      // 相邻思考块沿用同一个圆点和 Markdown；原始块与签名不变，只在渲染前摘掉工具调用标记。
+      const clean =
+        block.thinking?.includes('DSML') === true
+          ? { ...block, thinking: stripToolMarkup(block.thinking) }
+          : block
       if (mergedThinking) {
-        mergedThinking.blocks.push(block)
-      } else if (block.thinking) {
+        mergedThinking.blocks.push(clean)
+      } else if (clean.thinking) {
         flushPreamble()
-        mergedThinking = { type: 'thinking', key: `thinking-${index}`, blocks: [block] }
+        mergedThinking = { type: 'thinking', key: `thinking-${index}`, blocks: [clean] }
         steps.push(mergedThinking)
       }
       return

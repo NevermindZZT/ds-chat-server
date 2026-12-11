@@ -1,8 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import { callMcpTool, listMcpTools } from './mcp.js'
+import { defaultToolRounds, normalizeToolRounds } from './tooling.js'
 
 const API_ORIGIN = 'https://api.deepseek.com'
 const FILES_BETA = 'files-api-2025-04-14'
-const MAX_TOOL_ROUNDS = 8
+/** 单次回答可执行的工具轮次：账号设置优先，其次部署的 MAX_TOOL_ROUNDS，最后 16。 */
+const readToolRoundLimit = (value) => normalizeToolRounds(value) ?? defaultToolRounds()
 const MAX_TOOL_ERROR_CHARS = 4_000
 const MAX_TOOL_RESULT_CHARS = 60_000
 const MAX_ERROR_EVENT_CHARS = 8_192
@@ -235,6 +238,122 @@ function finalizeToolUse(state) {
   }
 }
 
+/** DeepSeek 偶尔把工具调用写成 DSML 标记文本（而不是 tool_use 块），这里把标记从正文摘出并解析成真正的调用。 */
+const DSML_MARKS = ['<｜DSML｜', '<|DSML|']
+const DSML_CLOSE_CALLS = /<\s*\/\s*[｜|]\s*DSML\s*[｜|]\s*calls\s*>/i
+const DSML_INVOKE =
+  /<\s*[｜|]\s*DSML\s*[｜|]\s*invoke\s+name="([^"]*)"\s*>([\s\S]*?)<\s*\/\s*[｜|]\s*DSML\s*[｜|]\s*invoke\s*>/gi
+const DSML_PARAMETER =
+  /<\s*[｜|]\s*DSML\s*[｜|]\s*parameter\s+name="([^"]*)"(?:\s+string="(true|false)")?\s*>([\s\S]*?)<\s*\/\s*[｜|]\s*DSML\s*[｜|]\s*parameter\s*>/gi
+
+const createTextSanitizer = (collected) => ({
+  pending: '',
+  markup: '',
+  inMarkup: false,
+  collected,
+})
+
+const partialMarkLength = (text) => {
+  for (let length = Math.min(text.length, 11); length > 0; length -= 1) {
+    const tail = text.slice(-length)
+    if (DSML_MARKS.some((mark) => mark.startsWith(tail))) {
+      return length
+    }
+  }
+  return 0
+}
+
+/** 逐段过滤正文：DSML 标记不进入回答，完整块收进 collected，稍后解析成工具调用。 */
+const sanitizeText = (sanitizer, chunk) => {
+  if (!chunk) {
+    return ''
+  }
+  let buffer = sanitizer.pending + chunk
+  let visible = ''
+  for (;;) {
+    if (sanitizer.inMarkup) {
+      const close = DSML_CLOSE_CALLS.exec(buffer)
+      if (!close) {
+        sanitizer.markup += buffer
+        buffer = ''
+        break
+      }
+      sanitizer.markup += buffer.slice(0, close.index + close[0].length)
+      buffer = buffer.slice(close.index + close[0].length)
+      sanitizer.collected.push(sanitizer.markup)
+      sanitizer.markup = ''
+      sanitizer.inMarkup = false
+      continue
+    }
+    const index = DSML_MARKS.reduce((best, mark) => {
+      const found = buffer.indexOf(mark)
+      return found >= 0 && (best < 0 || found < best) ? found : best
+    }, -1)
+    if (index < 0) {
+      const hold = partialMarkLength(buffer)
+      visible += buffer.slice(0, buffer.length - hold)
+      buffer = buffer.slice(buffer.length - hold)
+      break
+    }
+    visible += buffer.slice(0, index)
+    buffer = buffer.slice(index)
+    sanitizer.markup = ''
+    sanitizer.inMarkup = true
+  }
+  sanitizer.pending = buffer
+  return visible
+}
+
+/** 文本块结束时收尾：未闭合的标记块整体丢弃，普通尾部继续作为正文返回。 */
+const flushTextSanitizer = (sanitizer) => {
+  const rest = sanitizer.pending + sanitizer.markup
+  sanitizer.pending = ''
+  sanitizer.markup = ''
+  if (sanitizer.inMarkup) {
+    sanitizer.inMarkup = false
+    if (rest.includes('DSML')) {
+      sanitizer.collected.push(rest)
+      return ''
+    }
+  }
+  return rest
+}
+
+const parseDsmlInput = (raw, isString) => {
+  const value = raw.trim()
+  if (isString === 'true') {
+    return value
+  }
+  try {
+    return JSON.parse(value)
+  } catch {
+    return value
+  }
+}
+
+/** 把摘出的 DSML 文本还原成 { name, input } 调用列表；无法识别时返回空数组。 */
+const parseDsmlCalls = (markup) => {
+  const calls = []
+  if (typeof markup !== 'string' || !markup) {
+    return calls
+  }
+  for (const invoke of markup.matchAll(DSML_INVOKE)) {
+    const name = (invoke[1] ?? '').trim()
+    if (!name) {
+      continue
+    }
+    const input = {}
+    for (const parameter of (invoke[2] ?? '').matchAll(DSML_PARAMETER)) {
+      const key = (parameter[1] ?? '').trim()
+      if (key) {
+        input[key] = parseDsmlInput(parameter[3] ?? '', parameter[2])
+      }
+    }
+    calls.push({ name, input })
+  }
+  return calls
+}
+
 function assistantBlocks(blockStates) {
   return [...blockStates.values()]
     .sort((left, right) => left.index - right.index)
@@ -445,6 +564,7 @@ async function streamOneRound({
   }
 
   const blockStates = new Map()
+  const dsmlBlocks = []
   let stopReason
   let receivedMessageStop = false
   let apiError
@@ -503,6 +623,14 @@ async function streamOneRound({
               } else {
                 state.inputError = 'The model returned invalid JSON for this MCP tool.'
               }
+            } else if (state.block.type === 'text' && event.delta.type === 'text_delta') {
+              state.sanitizer ??= createTextSanitizer(dsmlBlocks)
+              const text = sanitizeText(state.sanitizer, event.delta.text)
+              if (!text) {
+                break
+              }
+              event = { ...event, delta: { ...event.delta, text } }
+              appendBlockDelta(state.block, event.delta)
             } else {
               appendBlockDelta(state.block, event.delta)
             }
@@ -523,6 +651,22 @@ async function streamOneRound({
               break
             }
           } else {
+            if (state?.block.type === 'text' && state.sanitizer) {
+              const rest = flushTextSanitizer(state.sanitizer)
+              if (rest) {
+                appendBlockDelta(state.block, { type: 'text_delta', text: rest })
+                await writeSseFrame(
+                  reply.raw,
+                  'message',
+                  {
+                    type: 'content_block_delta',
+                    index: event.index,
+                    delta: { type: 'text_delta', text: rest },
+                  },
+                  signal
+                )
+              }
+            }
             await writeSseFrame(reply.raw, frame.event, event, signal)
           }
           break
@@ -579,11 +723,19 @@ async function streamOneRound({
     }
   }
 
-  if (stopReason === 'tool_use' && roundToolUses.length > 0) {
+  // 模型把调用写成 DSML 文本时，按真正的工具调用继续这一轮，而不是把标记当成回答。
+  const dsmlToolUses = dsmlBlocks.flatMap(parseDsmlCalls).map((call) => ({
+    block: { type: 'tool_use', id: `dsml_${randomUUID()}`, name: call.name, input: call.input },
+  }))
+  if ((stopReason === 'tool_use' && roundToolUses.length > 0) || dsmlToolUses.length > 0) {
+    const content =
+      dsmlToolUses.length > 0
+        ? blocks.filter((block) => block.type !== 'text' || (block.text ?? '').trim())
+        : blocks
     return {
       toolUseRound: true,
-      assistantContent: blocks,
-      toolUses: roundToolUses,
+      assistantContent: [...content, ...dsmlToolUses.map((toolUse) => toolUse.block)],
+      toolUses: [...roundToolUses, ...dsmlToolUses],
       includeTools,
     }
   }
@@ -599,6 +751,7 @@ async function runToolCalls({
   builtinRunner,
   signal,
   mayExecute,
+  maxToolRounds,
 }) {
   const results = []
   for (const toolUse of toolUses) {
@@ -610,7 +763,7 @@ async function runToolCalls({
     const builtin = builtinByName?.get(toolUse.block.name)
     if (builtin) {
       if (!mayExecute) {
-        const message = `The maximum of ${MAX_TOOL_ROUNDS} tool rounds was reached. No additional tool was executed.`
+        const message = `The maximum of ${maxToolRounds} tool rounds was reached. No additional tool was executed.`
         results.push({ ...toolErrorResult(toolUse, message), error: message })
         continue
       }
@@ -644,7 +797,7 @@ async function runToolCalls({
       continue
     }
     if (!mayExecute) {
-      const message = `The maximum of ${MAX_TOOL_ROUNDS} tool rounds was reached. No additional tool was executed.`
+      const message = `The maximum of ${maxToolRounds} tool rounds was reached. No additional tool was executed.`
       results.push({ ...toolErrorResult(toolUse, message), error: message })
       continue
     }
@@ -808,6 +961,7 @@ async function writeToolActivityBlocks({
  * @param {import('fastify').FastifyReply} options.reply - Fastify reply to stream to.
  * @param {string} options.userId - Authenticated user whose enabled MCP tools may be used.
  * @param {(event: object) => void} [options.onEvent] - Best-effort callback for every parsed DeepSeek SSE event, including internal tool rounds.
+ * @param {number} [options.maxToolRounds] - Tool rounds allowed for this answer; defaults to the user setting or deployment default.
  * @returns {Promise<{status: 'completed' | 'aborted' | 'error'}>}
  */
 export async function streamDeepSeekWithMcp({
@@ -820,10 +974,12 @@ export async function streamDeepSeekWithMcp({
   openStream,
   builtinTools = [],
   builtinRunner = null,
+  maxToolRounds,
 }) {
   if (signal?.aborted) {
     return { status: 'aborted' }
   }
+  const toolRoundLimit = readToolRoundLimit(maxToolRounds)
 
   const open = openStream ?? ((requestBody, requestSignal) => openDeepSeekStream(apiKey, requestBody, requestSignal))
 
@@ -950,7 +1106,7 @@ export async function streamDeepSeekWithMcp({
 
     messages.push({ role: 'assistant', content: round.assistantContent })
     toolRounds += 1
-    const mayExecute = toolRounds <= MAX_TOOL_ROUNDS && includeTools
+    const mayExecute = toolRounds <= toolRoundLimit && includeTools
     let toolResults
     try {
       toolResults = await runToolCalls({
@@ -961,6 +1117,7 @@ export async function streamDeepSeekWithMcp({
         builtinRunner,
         signal,
         mayExecute,
+        maxToolRounds: toolRoundLimit,
       })
     } catch (error) {
       if (signal?.aborted) {
@@ -988,8 +1145,18 @@ export async function streamDeepSeekWithMcp({
     })
     messages.push({ role: 'user', content: toolResults })
 
-    if (toolRounds >= MAX_TOOL_ROUNDS) {
+    if (toolRounds >= toolRoundLimit && includeTools) {
       includeTools = false
+      // 工具预算用尽后必须继续给出正文回答，明确告诉模型不要用工具调用标记代替回答。
+      messages.push({
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `The tool budget for this answer is exhausted (${toolRoundLimit} rounds). Do not call any tool and do not write tool-call markup. Answer now with the information already gathered.`,
+          },
+        ],
+      })
     }
     if (!includeTools && !mayExecute) {
       // One bounded recovery request lets the model explain tool failures/limits. It cannot

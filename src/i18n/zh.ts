@@ -328,6 +328,12 @@ export const zh = {
   contextSave: '保存压缩设置',
   contextSaved: '压缩设置已保存。',
   contextSaving: '正在保存…',
+  toolRoundSettings: '工具轮次',
+  toolRoundDescription:
+    '单次回答最多执行多少轮工具调用，每轮可包含多个调用。调高适合多步检索，代价是更多模型往返与 token 消耗。',
+  toolRoundLimit: '最多轮次',
+  toolRoundSaved: '工具轮次已保存。',
+  toolRoundSaveFailed: '工具轮次保存失败。',
   skillFolderImport: '导入 Skill 文件夹',
   skillFolderHint: '选择包含一个或多个 SKILL.md 的文件夹；引用的文本资源也会一并导入。',
   skillFolderEmpty: '所选文件夹中没有找到 SKILL.md。',

@@ -339,6 +339,12 @@ export const en = {
   contextSave: 'Save compression settings',
   contextSaved: 'Compression settings saved.',
   contextSaving: 'Saving…',
+  toolRoundSettings: 'Tool rounds',
+  toolRoundDescription:
+    'How many tool rounds one answer may run; a round can contain several calls. Raise it for multi-step research at the cost of extra model round-trips and tokens.',
+  toolRoundLimit: 'Maximum rounds',
+  toolRoundSaved: 'Tool rounds saved.',
+  toolRoundSaveFailed: 'Unable to save tool rounds.',
   skillFolderImport: 'Import Skill folder',
   skillFolderHint:
     'Select a folder containing one or more SKILL.md files; referenced text resources are imported too.',

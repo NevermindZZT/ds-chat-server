@@ -51,6 +51,7 @@ import {
 } from './providers.js'
 import { builtinToolDefinitions, createBuiltinRunner } from './tools.js'
 import { readPreferences, updatePreferences } from './preferences.js'
+import { TOOL_ROUNDS_MAX, TOOL_ROUNDS_MIN, readToolRounds, saveToolRounds } from './tooling.js'
 import {
   getSearchConfig,
   probeSearchBackend,
@@ -382,6 +383,7 @@ app.get('/api/v1/settings', async (request) => {
     apiKeyConfigured: Boolean(deepseek || providers.length > 0),
     deepseekConfigured: Boolean(deepseek),
     compaction: await readCompactionSettings(request.chatUser.id),
+    toolRounds: await readToolRounds(request.chatUser.id),
     settings: {},
   }
 })
@@ -544,6 +546,26 @@ app.put('/api/v1/settings/compaction', async (request, reply) => {
     await encryptSecret(JSON.stringify(settings))
   )
   return { compaction: settings }
+})
+
+app.put('/api/v1/settings/tool-rounds', async (request, reply) => {
+  const { rounds } = request.body ?? {}
+  if (!Number.isInteger(rounds) || rounds < TOOL_ROUNDS_MIN || rounds > TOOL_ROUNDS_MAX) {
+    return errorResponse(
+      reply,
+      400,
+      `Tool rounds must be an integer between ${TOOL_ROUNDS_MIN} and ${TOOL_ROUNDS_MAX}.`
+    )
+  }
+  try {
+    return { toolRounds: await saveToolRounds(request.chatUser.id, rounds) }
+  } catch (error) {
+    return errorResponse(
+      reply,
+      400,
+      error instanceof Error ? error.message : 'Unable to save tool rounds.'
+    )
+  }
 })
 
 app.post('/api/v1/sessions/:sessionId/compact', async (request, reply) => {
@@ -737,6 +759,7 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
   const result = await streamDeepSeekWithMcp({
     apiKey: resolved.apiKey,
     body: providerBody,
+    maxToolRounds: await readToolRounds(request.chatUser.id),
     signal: controller.signal,
     reply,
     userId: request.chatUser.id,
@@ -1174,6 +1197,7 @@ app.post('/api/v1/dsh/messages', async (request, reply) => {
     await streamDeepSeekWithMcp({
       apiKey: resolved.apiKey,
       body: { ...request.body, tools: [] },
+      maxToolRounds: await readToolRounds(request.chatUser.id),
       signal: controller.signal,
       reply,
       userId: request.chatUser.id,
