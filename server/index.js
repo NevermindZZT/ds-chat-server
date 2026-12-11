@@ -1,4 +1,5 @@
-import Fastify from 'fastify'
+import Fastify, { LogController } from 'fastify'
+import compress from '@fastify/compress'
 import multipart from '@fastify/multipart'
 import fastifyStatic from '@fastify/static'
 import { randomUUID } from 'node:crypto'
@@ -26,6 +27,7 @@ import {
   getSession,
   saveSession,
   deleteSession,
+  checkpointAndCloseDatabase,
   setSetting,
   listUsers,
   getUserAccount,
@@ -97,7 +99,9 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR ?? path.join(ROOT, '.data'))
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads')
 const SKILLS_DIR = path.join(DATA_DIR, 'skills')
 const app = Fastify({
-  logger: true,
+  logger: { level: process.env.LOG_LEVEL ?? 'info' },
+  // 关闭 Fastify 自带的逐条请求日志；API 请求在 onResponse 里按耗时记录。
+  logController: new LogController({ disableRequestLogging: true }),
   trustProxy: process.env.TRUST_PROXY === 'true',
   bodyLimit: Number(process.env.BODY_LIMIT_BYTES ?? 128 * 1024 * 1024),
 })
@@ -106,8 +110,26 @@ await mkdir(UPLOAD_DIR, { recursive: true })
 await mkdir(SKILLS_DIR, { recursive: true })
 await initializeDatabase()
 await app.register(multipart, { limits: { fileSize: 64 * 1024 * 1024, files: 1, fields: 10 } })
+// 代理不保证开启压缩，动态 JSON 由应用自己压；插件的默认可压缩类型已排除 text/event-stream。
+await app.register(compress, {
+  global: true,
+  threshold: 1024,
+  encodings: ['br', 'gzip'],
+})
 
 app.decorateRequest('chatUser', null)
+app.addHook('onResponse', async (request, reply) => {
+  if (!request.url.startsWith('/api/') || request.url.startsWith('/api/v1/health')) {
+    return
+  }
+  const responseTime = Math.round(reply.elapsedTime)
+  const details = { statusCode: reply.statusCode, responseTime }
+  if (reply.elapsedTime > 1000) {
+    request.log.warn(details, 'slow request')
+  } else {
+    request.log.info(details, 'request')
+  }
+})
 app.addHook('preHandler', async (request, reply) => {
   if (!request.url.startsWith('/api/')) {
     return
@@ -176,6 +198,19 @@ function recordLoginFailure(ip) {
 
 const errorResponse = (reply, statusCode, message, code) =>
   reply.code(statusCode).send({ error: { message, ...(code ? { code } : {}) } })
+
+/** 解析 If-None-Match；兼容 W/"x"、"x" 和逗号分隔列表。 */
+const etagMatches = (header, etag) => {
+  if (typeof header !== 'string') {
+    return false
+  }
+  const normalize = (value) => value.trim().replace(/^W\//i, '').replace(/^"|"$/g, '')
+  const target = normalize(etag)
+  return header
+    .split(',')
+    .map((value) => value.trim())
+    .some((value) => value === '*' || normalize(value) === target)
+}
 const fileKey = () => randomUUID().replaceAll('-', '')
 const validId = (value) => typeof value === 'string' && /^[\w.-]{1,128}$/.test(value)
 
@@ -921,7 +956,18 @@ app.delete('/api/anthropic/v1/files/:fileId', async (request, reply) => {
 app.get('/api/v1/sessions', async (request) => listSessions(request.chatUser.id))
 app.get('/api/v1/sessions/:sessionId', async (request, reply) => {
   const session = await getSession(request.chatUser.id, request.params.sessionId)
-  return session ? session.data : errorResponse(reply, 404, 'Session not found.')
+  if (!session) {
+    return errorResponse(reply, 404, 'Session not found.')
+  }
+  const etag = `W/"${session.revision}"`
+  reply
+    .header('etag', etag)
+    .header('x-session-revision', String(session.revision))
+    .header('cache-control', 'private, no-cache')
+  if (etagMatches(request.headers['if-none-match'], etag)) {
+    return reply.code(304).send()
+  }
+  return session.data
 })
 app.put('/api/v1/sessions/:sessionId', async (request, reply) => {
   const sessionId = request.params.sessionId
@@ -1826,3 +1872,21 @@ app.setNotFoundHandler(async (request, reply) => {
 const port = Number(process.env.PORT ?? 3000)
 const host = process.env.HOST ?? '0.0.0.0'
 await app.listen({ port, host })
+
+/** 停止接收请求，等待在途请求结束，再 checkpoint WAL；超过 10 秒强制退出。 */
+const shutdown = async (signal) => {
+  app.log.info({ signal }, 'shutting down')
+  const force = setTimeout(() => process.exit(1), 10_000)
+  force.unref()
+  try {
+    await app.close()
+    checkpointAndCloseDatabase()
+  } catch (error) {
+    app.log.error({ err: error }, 'shutdown failed')
+  } finally {
+    clearTimeout(force)
+    process.exit(0)
+  }
+}
+process.once('SIGTERM', () => void shutdown('SIGTERM'))
+process.once('SIGINT', () => void shutdown('SIGINT'))

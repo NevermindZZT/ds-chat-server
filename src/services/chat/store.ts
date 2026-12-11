@@ -115,7 +115,17 @@ const getStreamController = (id: string) => {
 }
 
 const sameSummary = (a: SessionSummary, b: SessionSummary) =>
-  a.title === b.title && a.createdAt === b.createdAt && a.updatedAt === b.updatedAt
+  a.title === b.title &&
+  a.createdAt === b.createdAt &&
+  a.updatedAt === b.updatedAt &&
+  a.revision === b.revision
+
+/** 会话本体不含 revision，和列表摘要比较时只比较展示元数据。 */
+const sameSessionMeta = (session: Session, summary?: SessionSummary) =>
+  summary !== undefined &&
+  session.title === summary.title &&
+  session.createdAt === summary.createdAt &&
+  session.updatedAt === summary.updatedAt
 
 const sessionAccess = new Map<string, number>()
 const unsavedSessions = new Set<string>()
@@ -202,7 +212,16 @@ const persist = (sessionId: string) => {
     const files = pendingFiles.get(sessionId)
     void db
       .saveSession(session, files)
-      .then(() => {
+      .then((revision) => {
+        if (revision !== undefined && epoch === historyEpoch) {
+          set((state) => ({
+            sessions: state.sessions.map((item) =>
+              item.id === sessionId && item.revision !== revision
+                ? { ...item, revision }
+                : item
+            ),
+          }))
+        }
         if (epoch !== historyEpoch || !getSession(sessionId)) {
           return
         }
@@ -350,29 +369,80 @@ const ensureSessionLoaded = (id: string): Promise<void> => {
   const load = { promise: Promise.resolve() }
   sessionLoads.set(id, load)
   load.promise = (async () => {
+    const summary = get().sessions.find((session) => session.id === id)
+    let localSession: Session | undefined
     try {
-      const stored = await db.loadSession(id)
+      // 先读本地，网络校验在后台进行；这样冷启动/刷新可以先画出会话。
+      localSession = await db.loadLocalSession(id)
       if (epoch !== historyEpoch || sessionLoads.get(id) !== load) {
         return
       }
-      const summary = get().sessions.find((session) => session.id === id)
-      if (!summary) {
+      if (localSession) {
+        const settled = settleInterrupted(normalizeSession(localSession))
+        const session = sameSessionMeta(settled, summary)
+          ? settled
+          : summary
+            ? {
+                ...settled,
+                title: summary.title,
+                createdAt: summary.createdAt,
+                updatedAt: summary.updatedAt,
+              }
+            : settled
+        localSession = session
+        touchSession(id)
+        set((state) => ({ sessionCache: { ...state.sessionCache, [id]: session } }))
+        trimSessionCache()
+      }
+
+      // 没有本地副本时不要发条件请求，否则会拿到 304 却无内容可用。
+      const loaded = await db.loadSession(id, localSession ? summary?.revision : undefined)
+      if (epoch !== historyEpoch || sessionLoads.get(id) !== load) {
         return
       }
-      if (!stored) {
-        throw new Error(`Session ${id} is missing from local storage`)
+      if (!loaded) {
+        if (!localSession) {
+          throw new Error(`Session ${id} is missing from local storage`)
+        }
+        return
       }
-      const settled = settleInterrupted(normalizeSession(stored))
+      // 网络请求期间用户可能已经发送消息或切换分支；有本地修改时不覆盖。
+      if (localSession && getSession(id) !== localSession) {
+        return
+      }
+      const settled = settleInterrupted(normalizeSession(loaded.session))
       // 读取期间可能已在列表重命名，保留最新元数据，不能让旧读取覆盖它。
-      const session = sameSummary(settled, summary) ? settled : { ...settled, ...summary }
+      const session = sameSessionMeta(settled, summary)
+        ? settled
+        : summary
+          ? {
+              ...settled,
+              title: summary.title,
+              createdAt: summary.createdAt,
+              updatedAt: summary.updatedAt,
+            }
+          : settled
       touchSession(id)
-      set((state) => ({ sessionCache: { ...state.sessionCache, [id]: session } }))
-      if (session !== stored) {
+      set((state) => ({
+        sessionCache: { ...state.sessionCache, [id]: session },
+        sessions:
+          loaded.revision === undefined
+            ? state.sessions
+            : state.sessions.map((item) =>
+                item.id === id && item.revision !== loaded.revision
+                  ? { ...item, revision: loaded.revision }
+                  : item
+              ),
+      }))
+      if (session !== loaded.session) {
         persist(id)
       }
       trimSessionCache()
     } catch (error) {
       if (epoch === historyEpoch && sessionLoads.get(id) === load) {
+        if (localSession) {
+          return
+        }
         set((state) => ({ sessionLoadErrors: { ...state.sessionLoadErrors, [id]: true } }))
         db.reportStorageError('read session')(error)
       }

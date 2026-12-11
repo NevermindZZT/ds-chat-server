@@ -40,9 +40,37 @@ docker compose -f compose.hub.yaml up -d
 
 `CHAT_SERVER_IMAGE_TAG` selects the image tag (default `0.3.3`; use `latest` for the newest release). Set a DeepSeek API Key in **Settings → Data**, or provide `DEEPSEEK_API_KEY` in `.env`. Custom-model search can optionally use a Tavily key from **Settings → Data → Web search** or the `TAVILY_API_KEY` environment variable. User-entered keys are encrypted at rest. SQLite, uploaded originals, Skills, and the generated encryption secret live in the persistent `chat_data` volume under `/data`.
 
-The runtime image contains the compiled website and the server's production dependencies only; build tools, pnpm, and the DSH plugin workspace are not included. If an allowlisted stdio MCP server needs pnpm or another executable not present in the image, supply a custom derived image with the required tools installed.
+The runtime image contains the compiled website, a single-file server bundle (`dist-server/server.mjs`), and only the `better-sqlite3` native files; build tools, pnpm, the DSH plugin workspace, and the rest of `node_modules` are not included. If an allowlisted stdio MCP server needs pnpm or another executable not present in the image, supply a custom derived image with the required tools installed.
 
 The Compose port binds to loopback by default. For public access, terminate TLS at a reverse proxy, set `COOKIE_SECURE=true` and `TRUST_PROXY=true` as appropriate, and review applicable content-safety and service-provider obligations. **Stop the container before copying the SQLite data volume** so the WAL is checkpointed. Back up the complete `chat_data` volume; it contains both `chat.sqlite` and attachment files.
+
+### Reverse proxy and streaming
+
+Dynamic JSON is compressed by the application itself; do not rely on the proxy for compression. Streaming responses must not be buffered. A minimal nginx location:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
+}
+```
+
+Caddy:
+
+```caddyfile
+chat.example.com {
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}
+```
+
+The app sends `X-Accel-Buffering: no`, but `proxy_buffering off` / `flush_interval -1` is what guarantees streaming through the proxy.
 
 ## Features
 
@@ -78,7 +106,7 @@ pnpm lint
 pnpm build
 ```
 
-`pnpm build` 额外生成 `.br`/`.gz` 预压缩副本（`scripts/precompress.mjs`），运行时由 Fastify 直接下发；`/static/*` 使用一年期强缓存，`index.html` 保持协商缓存。
+`pnpm build` 额外生成 `.br`/`.gz` 预压缩副本（`scripts/precompress.mjs`），运行时由 Fastify 直接下发；`/static/*` 使用一年期强缓存，`index.html` 保持协商缓存。它同时把 Node 服务端打成单文件 `dist-server/server.mjs`；`pnpm build:web` / `pnpm build:server` 可分别执行。`pnpm start` 仍运行源码，`pnpm start:bundled` 运行生产 bundle。
 
 ### DSH plugin
 

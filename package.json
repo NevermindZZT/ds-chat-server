@@ -12,18 +12,22 @@
     "dev": "pnpm build && concurrently -k -n api,web \"pnpm dev:api\" \"pnpm dev:web\"",
     "dev:api": "node --watch server/index.js",
     "dev:web": "NODE_ENV=development rspack build --watch -c rspack.config.ts",
-    "build": "NODE_ENV=production rspack build -c rspack.config.ts && node scripts/precompress.mjs",
+    "build": "pnpm build:web && pnpm build:server",
+    "build:web": "NODE_ENV=production rspack build -c rspack.config.ts && node scripts/precompress.mjs",
+    "build:server": "node scripts/build-server.mjs",
     "start": "node server/index.js",
+    "start:bundled": "node dist-server/server.mjs",
     "type": "tsc -p tsconfig.json",
     "lint": "oxlint src server rspack.config.ts",
     "format": "oxfmt --write ."
   },
   "dependencies": {
+    "@fastify/compress": "9.3.1",
     "@fastify/multipart": "^9.0.3",
     "@fastify/static": "^8.2.0",
     "@modelcontextprotocol/sdk": "^1.12.1",
     "better-sqlite3": "^13.2.0",
-    "fastify": "^5.2.1",
+    "fastify": "^5.12.8",
     "fflate": "0.8.3"
   },
   "devDependencies": {
@@ -52,6 +56,7 @@
     "@swc/helpers": "0.5.23",
     "@types/node": "^24.0.0",
     "concurrently": "^9.1.2",
+    "esbuild": "0.28.2",
     "oxfmt": "0.48.0",
     "oxlint": "1.63.0",
     "typescript": "7.0.2"

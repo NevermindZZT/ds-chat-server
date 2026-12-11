@@ -468,6 +468,20 @@ export async function deleteSession(userId, sessionId) {
   return rowCount > 0
 }
 
+/** 进程退出前把 WAL 合并回主库，保证备份/停止容器后数据完整。 */
+export function checkpointAndCloseDatabase() {
+  try {
+    mainDatabase.pragma('wal_checkpoint(TRUNCATE)')
+  } catch {
+    // 数据库可能已被关闭。
+  }
+  try {
+    mainDatabase.close()
+  } catch {
+    // 已关闭时忽略。
+  }
+}
+
 export async function saveGenerationMetric(metric) {
   await pool.query(
     `UPDATE generations SET first_content_ms=$2,duration_ms=$3,input_tokens=$4,output_tokens=$5,

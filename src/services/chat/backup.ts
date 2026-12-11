@@ -24,14 +24,19 @@ export const exportHistory = (): Promise<{ name: string; blob: Blob }> =>
     const { sessions, sessionCache } = useChatStore.getState()
     async function* readSessions(): AsyncGenerator<Session> {
       for (const summary of sessions) {
-        const session = Object.hasOwn(sessionCache, summary.id)
-          ? sessionCache[summary.id]
+        const loaded = Object.hasOwn(sessionCache, summary.id)
+          ? { session: sessionCache[summary.id] }
           : await db.loadSession(summary.id)
-        if (!session) {
+        if (!loaded) {
           throw new Error(`History session disappeared during export: ${summary.id}`)
         }
-        // 详情读取期间可能重命名，归档标题与开始时的列表保持一致。
-        yield { ...session, ...summary }
+        // 详情读取期间可能重命名，归档标题与开始时的列表保持一致；不要把 revision 写进归档。
+        yield {
+          ...loaded.session,
+          title: summary.title,
+          createdAt: summary.createdAt,
+          updatedAt: summary.updatedAt,
+        }
       }
     }
     const { exportArchive } = await import('./history/exportArchive.js')

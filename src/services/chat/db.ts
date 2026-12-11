@@ -68,12 +68,14 @@ const uploadServerFile = async (
   })
 }
 
-const saveRemoteSession = async (session: Session) => {
-  await requestServer(`/api/v1/sessions/${encodeURIComponent(session.id)}`, {
+const saveRemoteSession = async (session: Session): Promise<number | undefined> => {
+  const response = await requestServer(`/api/v1/sessions/${encodeURIComponent(session.id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(session),
   })
+  const body = (await response.json().catch(() => null)) as { revision?: unknown } | null
+  return typeof body?.revision === 'number' ? body.revision : undefined
 }
 
 const readLocalSessionSummaries = async (): Promise<StoredSessionSummary[]> =>
@@ -160,17 +162,67 @@ export const loadSessionSummaries = async (): Promise<SessionSummary[]> => {
   return remote.map(toSessionSummary)
 }
 
-export const loadSession = async (id: string): Promise<Session | undefined> => {
+export const loadLocalSession = async (id: string): Promise<Session | undefined> =>
+  (await getDB()).get('sessions', id)
+
+/**
+ * 读取会话本体，带 revision 时发条件请求。
+ * 304 直接复用 IndexedDB；200 把新 revision 写回摘要，供下次校验。
+ */
+export const loadSession = async (
+  id: string,
+  revision?: number
+): Promise<{ session: Session; revision?: number } | undefined> => {
   try {
-    return (
-      await requestServer(`/api/v1/sessions/${encodeURIComponent(id)}`)
-    ).json() as Promise<Session>
+    const headers: Record<string, string> = {}
+    if (typeof revision === 'number') {
+      headers['If-None-Match'] = `W/"${revision}"`
+    }
+    const response = await fetch(`/api/v1/sessions/${encodeURIComponent(id)}`, {
+      credentials: 'same-origin',
+      headers,
+    })
+    if (response.status === 304) {
+      const local = await loadLocalSession(id)
+      if (local) {
+        return { session: local, revision }
+      }
+      // 本地缓存被清理但摘要还带着 revision：退回无条件 GET。
+      return revision === undefined ? undefined : loadSession(id)
+    }
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      let message = text || response.statusText
+      try {
+        const body = JSON.parse(text) as { error?: { message?: string } }
+        message = body.error?.message ?? message
+      } catch {
+        // Keep the raw response for diagnostics.
+      }
+      throw new Error(message || `Chat Server request failed (${response.status})`)
+    }
+    const session = (await response.json()) as Session
+    const rawRevision = response.headers.get('x-session-revision')
+    const numericRevision = rawRevision === null ? undefined : Number(rawRevision)
+    const nextRevision =
+      typeof numericRevision === 'number' && Number.isFinite(numericRevision)
+        ? numericRevision
+        : undefined
+    await (await getDB()).put('sessionSummaries', {
+      ...storedSummary(session),
+      ...(nextRevision === undefined ? {} : { revision: nextRevision }),
+    })
+    return { session, revision: nextRevision }
   } catch {
-    return (await getDB()).get('sessions', id)
+    const local = await loadLocalSession(id)
+    return local ? { session: local, revision } : undefined
   }
 }
 
-export const saveSession = async (session: Session, files: StoredFile[] = []): Promise<void> => {
+export const saveSession = async (
+  session: Session,
+  files: StoredFile[] = []
+): Promise<number | undefined> => {
   const summary = storedSummary(session)
   const tx = (await getDB()).transaction(['sessions', 'sessionSummaries', 'files'], 'readwrite')
   await Promise.all([
@@ -201,7 +253,15 @@ export const saveSession = async (session: Session, files: StoredFile[] = []): P
     const meta = names.get(file.id)
     await uploadServerFile(file.id, file.blob, meta?.name ?? file.id, meta?.serverId)
   }
-  await saveRemoteSession(session)
+  const revision = await saveRemoteSession(session)
+  if (revision !== undefined) {
+    const localDB = await getDB()
+    const current = await localDB.get('sessionSummaries', session.id)
+    if (current) {
+      await localDB.put('sessionSummaries', { ...current, revision })
+    }
+  }
+  return revision
 }
 
 /** 未打开的会话也可重命名，只读取该会话，原子更新详情和列表。 */
@@ -224,11 +284,19 @@ export const renameSession = async (id: string, title: string): Promise<void> =>
     })(),
     tx.done,
   ])
-  await requestServer(`/api/v1/sessions/${encodeURIComponent(id)}`, {
+  const response = await requestServer(`/api/v1/sessions/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ title }),
   })
+  const body = (await response.json().catch(() => null)) as { revision?: unknown } | null
+  if (typeof body?.revision === 'number') {
+    const localDB = await getDB()
+    const current = await localDB.get('sessionSummaries', id)
+    if (current) {
+      await localDB.put('sessionSummaries', { ...current, revision: body.revision })
+    }
+  }
 }
 
 /** 删除会话，仅清理已无会话引用的本地原件；远端文件不删。 */
