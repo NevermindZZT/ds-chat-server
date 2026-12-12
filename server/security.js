@@ -76,18 +76,43 @@ const sign = async (value) =>
     .update(value)
     .digest('base64url')
 
-export async function createSessionCookie(user) {
+/** COOKIE_SECURE 是一个部署声明，不是当前请求的事实。 */
+const COOKIE_SECURE_SETTING = process.env.COOKIE_SECURE === 'true'
+let insecureCookieWarningShown = false
+
+/**
+ * Cookie 属性必须和浏览器实际看到的协议一致：在纯 HTTP 下发送 Secure Cookie 会被浏览器
+ * 静默丢弃，表现为登录接口 200、紧接着的请求 401。这里按真实请求协议决定属性，
+ * 配置与实际协议不一致时退回非 Secure Cookie 并记录一次告警。
+ */
+export function cookieSecurity(request) {
+  if (!COOKIE_SECURE_SETTING) {
+    return { secure: false }
+  }
+  if (request?.protocol === 'https') {
+    return { secure: true }
+  }
+  if (!insecureCookieWarningShown) {
+    insecureCookieWarningShown = true
+    request?.log?.warn(
+      'COOKIE_SECURE=true but the request arrived over HTTP; issuing a non-Secure cookie instead. Terminate TLS in front of the server and set TRUST_PROXY=true to keep the cookie Secure.'
+    )
+  }
+  return { secure: false }
+}
+
+export async function createSessionCookie(user, { secure = COOKIE_SECURE_SETTING } = {}) {
   const expiresAt = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS
   const payload = Buffer.from(
     JSON.stringify({ id: user.id, username: user.username, exp: expiresAt })
   ).toString('base64url')
   const token = `${payload}.${await sign(payload)}`
-  const sameSite = process.env.COOKIE_SECURE === 'true' ? 'None' : 'Lax'
-  return `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${SESSION_TTL_SECONDS}${process.env.COOKIE_SECURE === 'true' ? '; Secure' : ''}`
+  const sameSite = secure ? 'None' : 'Lax'
+  return `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${SESSION_TTL_SECONDS}${secure ? '; Secure' : ''}`
 }
 
-export const clearSessionCookie = () =>
-  `${COOKIE}=; Path=/; HttpOnly; SameSite=${process.env.COOKIE_SECURE === 'true' ? 'None' : 'Lax'}; Max-Age=0${process.env.COOKIE_SECURE === 'true' ? '; Secure' : ''}`
+export const clearSessionCookie = ({ secure = COOKIE_SECURE_SETTING } = {}) =>
+  `${COOKIE}=; Path=/; HttpOnly; SameSite=${secure ? 'None' : 'Lax'}; Max-Age=0${secure ? '; Secure' : ''}`
 
 async function userFromCookie(request) {
   const cookieHeader = request.headers.cookie ?? ''
@@ -162,6 +187,14 @@ async function userFromBearer(request) {
     : null
 }
 
+/** 返回给浏览器的用户信息不能带鉴权内部字段（例如 tokenHash）。 */
+export const publicUser = (user) => ({
+  id: user.id,
+  username: user.username,
+  role: user.role === 'admin' ? 'admin' : 'user',
+  mustChangePassword: Boolean(user.mustChangePassword),
+})
+
 export async function authenticatedUser(request) {
   return (await userFromBearer(request)) ?? (await userFromCookie(request))
 }
@@ -198,13 +231,18 @@ export async function updateCredentials(userId, current, username, nextPassword)
   return changeCredentials(userId, current, username, nextPassword || null)
 }
 
-export async function issueBrowserToken(userId) {
+export async function issueBrowserToken(
+  userId,
+  { ttlMs = 12 * 60 * 60_000, label = 'DSH browser session' } = {}
+) {
   const token = randomBytes(32).toString('base64url')
   const tokenHash = createHash('sha256').update(token).digest('hex')
-  const expiresAt = Date.now() + 12 * 60 * 60_000
+  const now = Date.now()
+  const expiresAt = now + ttlMs
+  await pool.query('DELETE FROM api_tokens WHERE expires_at<=$1', [now])
   await pool.query(
     'INSERT INTO api_tokens(id,user_id,token_hash,label,expires_at) VALUES($1,$2,$3,$4,$5)',
-    [randomUUID(), userId, tokenHash, 'DSH browser session', expiresAt]
+    [randomUUID(), userId, tokenHash, label, expiresAt]
   )
   return { token, expiresAt: new Date(expiresAt).toISOString() }
 }

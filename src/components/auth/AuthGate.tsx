@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { loadUserPreferences, setApiKey } from '../../services/settings.js'
+import { setBrowserToken } from '../../services/browserToken.js'
 import styles from './AuthGate.module.css'
 
 type User = { id: string; username: string; mustChangePassword: boolean }
@@ -8,6 +9,40 @@ type Phase = 'loading' | 'login' | 'password' | 'ready' | 'unavailable'
 const chinese =
   typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh')
 const text = (zh: string, en: string) => (chinese ? zh : en)
+
+/** 登录后立刻确认浏览器是否真的保存了会话 Cookie。 */
+async function sessionCookieAccepted() {
+  try {
+    const response = await fetch('/api/v1/auth/me', { credentials: 'same-origin' })
+    if (!response.ok) {
+      return false
+    }
+    const result = await response.json()
+    return Boolean(result.authenticated)
+  } catch {
+    return false
+  }
+}
+
+const embedded = () => {
+  try {
+    return window.top !== window.self
+  } catch {
+    return true
+  }
+}
+
+/** Cookie 不可用时按场景给出可执行的下一步，避免只看到一句 401。 */
+const sessionUnavailable = () =>
+  embedded()
+    ? text(
+        '登录成功，但浏览器拦下了这个内嵌页面的会话（401）。请在新标签页打开站点，或在 DSH 插件里重新配对。',
+        'Signed in, but the browser blocked the session for this embedded page (401). Open the site in a new tab, or re-pair the DSH plugin.'
+      )
+    : text(
+        '登录成功，但浏览器没有保存会话 Cookie（401）。请用当前地址直接访问站点，检查反向代理是否转发了 Set-Cookie，或把 COOKIE_SECURE 设为 false 后重启服务。',
+        'Signed in, but the browser did not store the session cookie (401). Check that the reverse proxy forwards Set-Cookie, or set COOKIE_SECURE=false and restart the server.'
+      )
 
 async function loadServerSettings() {
   const response = await fetch('/api/v1/settings', { credentials: 'same-origin' })
@@ -77,6 +112,11 @@ export const AuthGate = ({ children }: { children: ReactNode }) => {
         throw new Error(result.error?.message ?? `Sign-in failed (${response.status})`)
       }
       setUser(result.user)
+      // 浏览器可能根本存不下 Cookie：跨站 iframe、阻止第三方 Cookie、代理丢弃 Set-Cookie，
+      // 或者 HTTP 下发了 Secure Cookie。登录接口同时给了短期 token，这里确认 Cookie 没生效就改用它。
+      if (!(await sessionCookieAccepted()) && typeof result.browserToken?.token === 'string') {
+        setBrowserToken(result.browserToken.token)
+      }
       if (result.user.mustChangePassword) {
         setPhase('password')
       } else {
@@ -85,12 +125,7 @@ export const AuthGate = ({ children }: { children: ReactNode }) => {
           await loadUserPreferences(result.user)
         } catch (reason) {
           if (String(reason).includes('(401)')) {
-            throw new Error(
-              text(
-                '登录成功，但浏览器未保存会话（401）。请检查 HTTPS/COOKIE_SECURE 配置，或在 DSH 插件中重新配对。',
-                'Signed in, but the browser did not keep the session (401). Check HTTPS/COOKIE_SECURE, or re-pair the DSH plugin.'
-              )
-            )
+            throw new Error(sessionUnavailable())
           }
           throw reason
         }

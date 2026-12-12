@@ -72,6 +72,7 @@ import {
 import {
   authenticatedUser,
   clearSessionCookie,
+  cookieSecurity,
   createSessionCookie,
   encryptSecret,
   updatePassword,
@@ -81,6 +82,7 @@ import {
   getDeepSeekApiKey,
   issuePairCode,
   login,
+  publicUser,
   redeemPairCode,
   setDeepSeekApiKey,
 } from './security.js'
@@ -149,7 +151,7 @@ app.addHook('preHandler', async (request, reply) => {
   }
   request.chatUser = user
   if (user.cookieAuth && user.sessionExpiresAt - Date.now() / 1000 < SESSION_RENEW_WINDOW_SECONDS) {
-    reply.header('set-cookie', await createSessionCookie(user))
+    reply.header('set-cookie', await createSessionCookie(user, cookieSecurity(request)))
   }
   if (
     user.mustChangePassword &&
@@ -267,8 +269,14 @@ app.post('/api/v1/auth/login', async (request, reply) => {
     return errorResponse(reply, 401, 'Invalid username or password.')
   }
   loginAttempts.delete(request.ip)
-  reply.header('set-cookie', await createSessionCookie(user))
-  return { user }
+  reply.header('set-cookie', await createSessionCookie(user, cookieSecurity(request)))
+  // 浏览器也可能压根保存不了 Cookie（跨站 iframe、阻止第三方 Cookie、代理丢掉 Set-Cookie）。
+  // 同时签发一个短期 Bearer token，前端确认 Cookie 没生效后改用它，登录就不再受 Cookie 策略影响。
+  const browserToken = await issueBrowserToken(user.id, {
+    ttlMs: 7 * 24 * 60 * 60_000,
+    label: 'browser login',
+  })
+  return { user, browserToken }
 })
 
 app.post('/api/v1/auth/browser-session', async (request) => issueBrowserToken(request.chatUser.id))
@@ -283,11 +291,11 @@ const requireAdmin = (request, reply) => {
 
 app.get('/api/v1/auth/me', async (request) => {
   const user = await authenticatedUser(request)
-  return { authenticated: Boolean(user), user: user ?? null }
+  return { authenticated: Boolean(user), user: user ? publicUser(user) : null }
 })
 
-app.post('/api/v1/auth/logout', async (_request, reply) => {
-  reply.header('set-cookie', clearSessionCookie())
+app.post('/api/v1/auth/logout', async (request, reply) => {
+  reply.header('set-cookie', clearSessionCookie(cookieSecurity(request)))
   return { ok: true }
 })
 
@@ -307,7 +315,7 @@ app.post('/api/v1/auth/change-credentials', async (request, reply) => {
     username: result.username,
     mustChangePassword: newPassword ? false : request.chatUser.mustChangePassword,
   }
-  reply.header('set-cookie', await createSessionCookie(user))
+  reply.header('set-cookie', await createSessionCookie(user, cookieSecurity(request)))
   return { ok: true, user }
 })
 
@@ -319,7 +327,10 @@ app.post('/api/v1/auth/change-password', async (request, reply) => {
   }
   reply.header(
     'set-cookie',
-    await createSessionCookie({ ...request.chatUser, mustChangePassword: false })
+    await createSessionCookie(
+      { ...request.chatUser, mustChangePassword: false },
+      cookieSecurity(request)
+    )
   )
   return { ok: true }
 })
