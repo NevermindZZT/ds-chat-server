@@ -22,6 +22,7 @@ const SKILL_PROVIDER_ID = 'chat-server'
 const HOST_ROUTE = '/api/dsh-chat-server/plugin'
 const TOKEN_RECORD_KEY = credentialKey('dsh-chat-server', 'access-token')
 const BASE_URL_RECORD_KEY = credentialKey('dsh-chat-server', 'base-url')
+const DEFAULT_BASE_URL = 'http://127.0.0.1:3000'
 const MAX_PLUGIN_REQUEST_BYTES = 2 * 1024 * 1024
 const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
 const MAX_SESSION_MESSAGES = 10_000
@@ -31,7 +32,9 @@ const FETCH_MAX_OUTPUT_CHARS = 4_000
 export const Config = Schema.object({
   baseUrl: Schema.string()
     .default('http://127.0.0.1:3000')
-    .description('Chat Server base URL. HTTPS is required except for loopback addresses.'),
+    .description(
+      'Chat Server base URL. Plain HTTP is accepted for loopback and local-network addresses.'
+    ),
 })
 
 export const inject = [
@@ -47,7 +50,7 @@ export const inject = [
  * UI calls arrive through the owner-authenticated Connection Fetch carrier.
  */
 export function apply(ctx, config) {
-  const state = { baseUrl: normalizeBaseUrl(config.baseUrl) }
+  const state = { baseUrl: configuredBaseUrl(ctx, config.baseUrl) }
   let invalidateSkills = () => {}
 
   ctx.skills.registerProvider((control) => {
@@ -197,7 +200,7 @@ async function handlePluginRequest(ctx, state, request, invalidateSkills) {
       state.baseUrl = baseUrl
     } catch {
       ctx.logger.warn(
-        'dsh-chat-server: stored server address is invalid; using plugin configuration'
+        'dsh-chat-server: could not read the stored server address; using the plugin configuration'
       )
     }
     if (request.method !== 'POST') {
@@ -361,19 +364,32 @@ async function handlePluginRequest(ctx, state, request, invalidateSkills) {
     const code = error instanceof PluginFailure ? error.code : 'plugin-operation-failed'
     const message =
       error instanceof PluginFailure ? error.publicMessage : 'The Chat Server operation failed.'
-    ctx.logger.warn(`dsh-chat-server: ${code}`)
-    return jsonResponse(status, failure(code, message))
+    const detail = error instanceof PluginFailure ? error.detail : undefined
+    const reason =
+      error instanceof PluginFailure
+        ? ''
+        : `: ${error instanceof Error ? error.message : String(error)}`
+    ctx.logger.warn(`dsh-chat-server: ${code}${detail ? ` (${detail})` : ''}${reason}`)
+    return jsonResponse(status, failure(code, message, detail))
   }
 }
 
 async function resolveStoredSettings(ctx, fallbackBaseUrl) {
   const record = await ctx.credentials.readRecord(BASE_URL_RECORD_KEY)
   const payload = record?.kind === 'grant' && isRecord(record.payload) ? record.payload : {}
-  const baseUrl =
-    typeof payload.baseUrl === 'string' ? normalizeBaseUrl(payload.baseUrl) : fallbackBaseUrl
+  const allowPrivateNetwork = payload.allowPrivateNetwork === true
+  let baseUrl = fallbackBaseUrl
+  if (typeof payload.baseUrl === 'string') {
+    try {
+      baseUrl = normalizeBaseUrl(payload.baseUrl, { allowPrivateNetwork })
+    } catch {
+      ctx.logger.warn('dsh-chat-server: the stored server address is no longer valid')
+    }
+  }
   return {
     baseUrl,
     showRightSidebar: payload.showRightSidebar !== false,
+    allowPrivateNetwork,
   }
 }
 
@@ -382,15 +398,31 @@ async function resolveStoredBaseUrl(ctx, fallback) {
 }
 
 async function saveStoredSettings(ctx, input, current) {
-  const baseUrl =
-    typeof input.baseUrl === 'string' ? normalizeBaseUrl(input.baseUrl.trim()) : current.baseUrl
+  const allowPrivateNetwork =
+    typeof input.allowPrivateNetwork === 'boolean'
+      ? input.allowPrivateNetwork
+      : current.allowPrivateNetwork
+  const candidate = typeof input.baseUrl === 'string' ? input.baseUrl.trim() : current.baseUrl
+  let baseUrl
+  try {
+    baseUrl = normalizeBaseUrl(candidate, { allowPrivateNetwork })
+  } catch (error) {
+    // 关闭内网开关时地址未变：提示先改地址，而不是让用户去打开刚关掉的开关。
+    if (typeof input.baseUrl !== 'string') {
+      throw baseUrlFailure(
+        'base-url-http-local-stored',
+        'Change the server address to HTTPS or loopback before disabling private-network access.'
+      )
+    }
+    throw error
+  }
   const showRightSidebar =
     typeof input.showRightSidebar === 'boolean' ? input.showRightSidebar : current.showRightSidebar
   await ctx.credentials.modifyRecord(BASE_URL_RECORD_KEY, async () => ({
     kind: 'grant',
-    payload: { baseUrl, showRightSidebar },
+    payload: { baseUrl, showRightSidebar, allowPrivateNetwork },
   }))
-  return { baseUrl, showRightSidebar }
+  return { baseUrl, showRightSidebar, allowPrivateNetwork }
 }
 
 async function connectionStatus(ctx, baseUrl) {
@@ -1565,25 +1597,110 @@ function endpointUrl(baseUrl, path) {
   return new URL(path.replace(/^\/+/, ''), `${baseUrl.replace(/\/+$/, '')}/`)
 }
 
-function normalizeBaseUrl(input) {
+function normalizeBaseUrl(input, options = {}) {
+  const allowPrivateNetwork = options.allowPrivateNetwork === true
   if (typeof input !== 'string' || input.trim().length === 0) {
-    throw new Error('Chat Server baseUrl is required')
+    throw baseUrlFailure('base-url-required', 'Enter the Chat Server address.')
   }
   let url
   try {
     url = new URL(input.trim())
   } catch {
-    throw new Error('Chat Server baseUrl must be a valid URL')
+    throw baseUrlFailure(
+      'base-url-invalid',
+      'Enter a valid Chat Server address, for example http://127.0.0.1:3000.'
+    )
   }
-  const loopback =
-    url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]'
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
-    throw new Error('Use HTTPS for Chat Server addresses; plain HTTP is allowed only for loopback.')
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw baseUrlFailure(
+      'base-url-scheme',
+      'The Chat Server address must start with http:// or https://.'
+    )
   }
   if (url.username || url.password || url.search || url.hash) {
-    throw new Error('Chat Server baseUrl must not contain credentials, query, or fragment.')
+    throw baseUrlFailure(
+      'base-url-components',
+      'The Chat Server address must not contain credentials, a query, or a fragment.'
+    )
+  }
+  if (url.protocol === 'http:') {
+    const scope = addressScope(url.hostname)
+    if (scope !== 'loopback' && !(allowPrivateNetwork && scope === 'local')) {
+      throw scope === 'local'
+        ? baseUrlFailure(
+            'base-url-http-local',
+            'Plain HTTP on a local network address requires private-network access.'
+          )
+        : baseUrlFailure(
+            'base-url-http-public',
+            'Use HTTPS for a Chat Server address that is not on the local network.'
+          )
+    }
   }
   return url.toString().replace(/\/+$/, '')
+}
+
+/**
+ * The plugin configuration is written by the DSH operator, so a local-network
+ * address there is intentional. A bad value must not break activation: stored
+ * settings win over the configuration anyway.
+ */
+function configuredBaseUrl(ctx, configured) {
+  try {
+    return normalizeBaseUrl(configured, { allowPrivateNetwork: true })
+  } catch {
+    ctx.logger.warn('dsh-chat-server: the configured baseUrl is invalid; using the default address')
+    return DEFAULT_BASE_URL
+  }
+}
+
+function baseUrlFailure(detail, message) {
+  return new PluginFailure('invalid-base-url', message, 400, detail)
+}
+
+/** loopback is always reachable without TLS; a local network address needs an opt-in. */
+function addressScope(hostname) {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (host === 'localhost' || host.endsWith('.localhost')) {
+    return 'loopback'
+  }
+  if (host === '::1' || /^127\./.test(host)) {
+    return 'loopback'
+  }
+  return isPrivateHostname(host) ? 'local' : 'public'
+}
+
+function isPrivateHostname(host) {
+  if (host.endsWith('.local')) {
+    return true
+  }
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
+    const [a, b] = host.split('.').map((part) => Number(part))
+    return (
+      a === 0 ||
+      a === 10 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      a >= 224
+    )
+  }
+  if (host.includes(':')) {
+    return (
+      host === '::' ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe8') ||
+      host.startsWith('fe9') ||
+      host.startsWith('fea') ||
+      host.startsWith('feb') ||
+      host.startsWith('ff')
+    )
+  }
+  // A single-label name such as "chatbox" only resolves inside the local network.
+  return !host.includes('.')
 }
 
 function normalizeExpiry(value) {
@@ -1755,8 +1872,11 @@ function serverHttpFailure(status) {
   return new PluginFailure('request-rejected', `The Chat Server returned HTTP ${status}.`, status)
 }
 
-function failure(code, message) {
-  return { ok: false, error: { code, message } }
+function failure(code, message, detail) {
+  return {
+    ok: false,
+    error: { code, message, ...(detail === undefined ? {} : { detail }) },
+  }
 }
 
 function jsonResponse(status, value) {
@@ -1814,11 +1934,14 @@ async function readBoundedBody(response, maxBytes, signal) {
 }
 
 class PluginFailure extends Error {
-  constructor(code, publicMessage, status = 400) {
+  constructor(code, publicMessage, status = 400, detail) {
     super(publicMessage)
     this.name = 'PluginFailure'
     this.code = code
     this.publicMessage = publicMessage
     this.status = status
+    if (detail !== undefined) {
+      this.detail = detail
+    }
   }
 }

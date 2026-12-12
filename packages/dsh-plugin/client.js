@@ -21,6 +21,17 @@ window.__ModuleLoader__.load({
       saved: '已保存',
       saving: '正在保存…',
       saveFailed: '保存失败：{message}',
+      baseUrlRequired: '请填写 Chat Server 地址。',
+      baseUrlInvalid: '地址格式不正确，请填写完整地址，例如 http://127.0.0.1:3000。',
+      baseUrlScheme: '地址必须以 http:// 或 https:// 开头。',
+      baseUrlComponents: '地址中不能包含用户名、密码、查询参数或片段。',
+      baseUrlLocalHttp: '这是内网地址，需要先开启「允许内网明文 HTTP」才能保存。',
+      baseUrlLocalHttpStored: '请先把服务端地址改为 HTTPS 或回环地址，再关闭该选项。',
+      baseUrlPublicHttp: '公网地址必须使用 https://。',
+      allowPrivateNetwork: '允许内网明文 HTTP',
+      allowPrivateNetworkDescription:
+        '局域网内的 Chat Server（例如 http://192.168.1.10:10093）需要开启。配对令牌会以明文传输，请只在可信网络中使用。',
+      allowPrivateNetworkSaved: '内网访问设置已保存',
       status: '连接状态',
       connected: '已连接',
       disconnected: '未配对',
@@ -73,6 +84,19 @@ window.__ModuleLoader__.load({
       saved: 'Saved',
       saving: 'Saving…',
       saveFailed: 'Save failed: {message}',
+      baseUrlRequired: 'Enter the Chat Server address.',
+      baseUrlInvalid: 'Enter a full address such as http://127.0.0.1:3000.',
+      baseUrlScheme: 'The address must start with http:// or https://.',
+      baseUrlComponents: 'The address cannot contain credentials, a query, or a fragment.',
+      baseUrlLocalHttp:
+        'This is a local network address, so enable “Allow plain HTTP on the local network” first.',
+      baseUrlLocalHttpStored:
+        'Change the server address to HTTPS or loopback before switching this off.',
+      baseUrlPublicHttp: 'A public address must use https://.',
+      allowPrivateNetwork: 'Allow plain HTTP on the local network',
+      allowPrivateNetworkDescription:
+        'Needed for a Chat Server inside your LAN (for example http://192.168.1.10:10093). The pairing token travels in plain text, so enable it only on a trusted network.',
+      allowPrivateNetworkSaved: 'Local-network access setting saved',
       status: 'Connection status',
       connected: 'Connected',
       disconnected: 'Not paired',
@@ -197,9 +221,36 @@ window.__ModuleLoader__.load({
         throw new Error(`DSH Host returned HTTP ${response.status}.`)
       }
       if (!response.ok || !answer || answer.ok !== true) {
-        throw new Error(answer?.error?.message || `DSH Host returned HTTP ${response.status}.`)
+        const failure = answer?.error
+        const error = new Error(failure?.message || `DSH Host returned HTTP ${response.status}.`)
+        if (failure?.code) {
+          error.code = failure.code
+        }
+        if (failure?.detail) {
+          error.detail = failure.detail
+        }
+        throw error
       }
       return answer.value
+    }
+
+    // 地址校验的失败原因由 Host 用稳定的 detail 标识，界面据此做本地化提示。
+    const BASE_URL_DETAIL_KEYS = {
+      'base-url-required': 'baseUrlRequired',
+      'base-url-invalid': 'baseUrlInvalid',
+      'base-url-scheme': 'baseUrlScheme',
+      'base-url-components': 'baseUrlComponents',
+      'base-url-http-local': 'baseUrlLocalHttp',
+      'base-url-http-local-stored': 'baseUrlLocalHttpStored',
+      'base-url-http-public': 'baseUrlPublicHttp',
+    }
+
+    function settingsErrorText(error, t) {
+      const key = BASE_URL_DETAIL_KEYS[error?.detail]
+      if (error?.code === 'invalid-base-url' && key) {
+        return t(key)
+      }
+      return errorText(error)
     }
 
     function errorText(error) {
@@ -254,6 +305,7 @@ window.__ModuleLoader__.load({
       const [pairCode, setPairCode] = React.useState('')
       const [status, setStatus] = React.useState(null)
       const [showRightSidebar, setShowRightSidebar] = React.useState(true)
+      const [allowPrivateNetwork, setAllowPrivateNetwork] = React.useState(false)
       const [error, setError] = React.useState('')
       const [notice, setNotice] = React.useState('')
       const [busy, setBusy] = React.useState(false)
@@ -275,6 +327,7 @@ window.__ModuleLoader__.load({
           ])
           if (mounted.current) {
             setBaseUrl(String(settings?.baseUrl || ''))
+            setAllowPrivateNetwork(settings?.allowPrivateNetwork === true)
             const showRightSidebar = settings?.showRightSidebar !== false
             setShowRightSidebar(showRightSidebar)
             setRightSidebarEntry?.(showRightSidebar)
@@ -305,7 +358,7 @@ window.__ModuleLoader__.load({
           await work()
         } catch (reason) {
           if (mounted.current) {
-            setError(errorText(reason))
+            setError(settingsErrorText(reason, t))
           }
         } finally {
           if (mounted.current) {
@@ -316,11 +369,25 @@ window.__ModuleLoader__.load({
 
       const save = () =>
         run(async () => {
-          const result = await hostRequest('save-settings', { baseUrl: baseUrl.trim() })
+          const result = await hostRequest('save-settings', {
+            baseUrl: baseUrl.trim(),
+            allowPrivateNetwork,
+          })
           if (mounted.current) {
             setBaseUrl(String(result?.baseUrl || baseUrl.trim()))
+            setAllowPrivateNetwork(result?.allowPrivateNetwork === true)
             setNotice(t('saved'))
             await refresh()
+          }
+        })
+
+      // 开关只保存这一项：地址仍由「保存地址」提交，关闭时若地址仍在内网会提示先改地址。
+      const togglePrivateNetwork = (enabled) =>
+        run(async () => {
+          const result = await hostRequest('save-settings', { allowPrivateNetwork: enabled })
+          if (mounted.current) {
+            setAllowPrivateNetwork(result?.allowPrivateNetwork === true)
+            setNotice(t('allowPrivateNetworkSaved'))
           }
         })
 
@@ -362,6 +429,8 @@ window.__ModuleLoader__.load({
       const isLoopback = /^https?:\/\/(127\.0\.0\.1|localhost)(?::|\/|$)/.test(baseUrl)
       const remoteHost = pageHost !== '127.0.0.1' && pageHost !== 'localhost'
       const suggested = `http://${pageHost}:3000`
+      // 建议地址指向本机所在局域网；点它的同时勾选明文 HTTP，否则保存会被拒绝。
+      const suggestedIsLan = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(pageHost) || !pageHost.includes('.')
 
       return h(
         'div',
@@ -393,6 +462,29 @@ window.__ModuleLoader__.load({
               },
               busy ? t('saving') : t('save')
             )
+          )
+        ),
+        h(
+          'div',
+          { className: 'dcs-row' },
+          h(
+            'div',
+            { className: 'dcs-row-copy' },
+            h('strong', null, t('allowPrivateNetwork')),
+            h('span', null, t('allowPrivateNetworkDescription'))
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'switch',
+              className: 'dcs-switch',
+              'aria-label': t('allowPrivateNetwork'),
+              'aria-checked': allowPrivateNetwork,
+              disabled: busy || !loaded,
+              onClick: () => void togglePrivateNetwork(!allowPrivateNetwork),
+            },
+            h('span', { className: 'dcs-switch-thumb' })
           )
         ),
         h(
@@ -437,7 +529,12 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'dcs-btn',
                     disabled: busy,
-                    onClick: () => setBaseUrl(suggested),
+                    onClick: () => {
+                      setBaseUrl(suggested)
+                      if (suggestedIsLan) {
+                        setAllowPrivateNetwork(true)
+                      }
+                    },
                   },
                   t('useSuggested', { suggested })
                 )

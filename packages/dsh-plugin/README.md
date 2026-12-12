@@ -44,7 +44,7 @@ Plugin versions through 0.2.2 could write credential record keys with the invali
 
 ## Use
 
-1. **插件 → Chat** 设置服务端地址（例如 `http://127.0.0.1:3000`），保存。
+1. **插件 → Chat** 设置服务端地址（例如 `http://127.0.0.1:3000`），保存。默认只接受 HTTPS，回环地址可用明文 HTTP；局域网地址（例如 `http://192.168.1.10:10093`）需要先在同一页开启「允许内网明文 HTTP」，因为配对令牌会以明文传输，请只在可信网络中使用。
 2. 在同一页面生成一次性配对码（Chat Server 网站 **设置 → DSH 插件配对**）并点击 **连接**。地址保存在 DSH credentials；修改地址会清除配对。
 3. 左侧导航打开 **Chat**，即嵌入的网站聊天页面；首次使用在该页面登录 Chat Server。
 4. 打开一个会话后，面板顶部选择 DSH Workspace 与 **DSH 会话模式**（Agent 预设），点击 **导入当前会话**，把网站当前可见分支写入 DSH Session。
