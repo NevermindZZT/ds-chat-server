@@ -22,6 +22,7 @@ import { showToast } from '../components/base/toastState.js'
 import { onUploadNotice } from '../services/attachments.js'
 import { loadModels } from '../services/models.js'
 import { Button } from '../components/base/Button.js'
+import { WhaleMark } from '../components/base/WhaleMark.js'
 import { stopReadAloud } from '../services/speech/readAloud.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
 import { closeMobileSider } from '../components/sider/mobileSiderState.js'
@@ -129,7 +130,7 @@ const ChatApp = () => {
                 {isMobile ? <MobileHeader /> : null}
                 <div className={styles.loadingState} role="status" aria-live="polite">
                   {(!ready ? initError : sessionLoadError) ? null : (
-                    <span className={styles.loadingSpinner} aria-hidden="true" />
+                    <WhaleMark size={72} animated decorative />
                   )}
                   <span>
                     {(!ready ? initError : sessionLoadError)

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { loadUserPreferences, setApiKey } from '../../services/settings.js'
 import { setBrowserToken } from '../../services/browserToken.js'
+import { WhaleMark } from '../base/WhaleMark.js'
 import styles from './AuthGate.module.css'
 
 type User = { id: string; username: string; mustChangePassword: boolean }
@@ -174,14 +175,32 @@ export const AuthGate = ({ children }: { children: ReactNode }) => {
   if (phase === 'ready') {
     return <>{children}</>
   }
+  const subtitle =
+    phase === 'loading'
+      ? text('正在连接服务…', 'Connecting to the server…')
+      : phase === 'unavailable'
+        ? text('暂时无法连接服务', 'The server is unreachable')
+        : phase === 'password'
+          ? text('设置新密码后继续', 'Set a new password to continue')
+          : text('登录后继续与 DeepSeek 对话', 'Sign in to continue with DeepSeek')
   return (
     <main className={styles.page}>
       <section className={styles.card} aria-labelledby="auth-title">
-        <img className={styles.mark} src="/favicon.svg" alt="" aria-hidden="true" />
-        <h1 id="auth-title">{text('DeepSeek Chat', 'DeepSeek Chat')}</h1>
-        {phase === 'loading' ? (
-          <p role="status">{text('正在连接服务…', 'Connecting to the server…')}</p>
-        ) : null}
+        <header className={styles.hero}>
+          <span className={styles.markWrap}>
+            <span className={styles.markGlow} aria-hidden="true" />
+            <WhaleMark size={116} animated decorative />
+          </span>
+          <h1 id="auth-title">{text('DeepSeek Chat', 'DeepSeek Chat')}</h1>
+          <p
+            className={styles.subtitle}
+            data-loading={phase === 'loading' || undefined}
+            role={phase === 'loading' ? 'status' : undefined}
+            aria-live={phase === 'loading' ? 'polite' : undefined}
+          >
+            {subtitle}
+          </p>
+        </header>
         {phase === 'unavailable' ? (
           <>
             <p role="alert">{error}</p>

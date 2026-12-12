@@ -55,28 +55,6 @@
   text-align: center;
 }
 
-.loadingSpinner {
-  box-sizing: border-box;
-  width: 20px;
-  height: 20px;
-  border: 2px solid var(--dsw-alias-border-l2);
-  border-top-color: var(--dsw-alias-label-tertiary);
-  border-radius: 50%;
-  animation: app-loading-spin 0.8s linear infinite;
-}
-
-@keyframes app-loading-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .loadingSpinner {
-    animation-duration: 2.4s;
-  }
-}
-
 @media not all and (min-width: 768px) {
   .frame {
     position: fixed;

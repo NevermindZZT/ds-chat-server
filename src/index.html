@@ -83,24 +83,126 @@
       #boot-splash[data-hidden='true'] {
         opacity: 0;
       }
-      #boot-splash .boot-spinner {
-        box-sizing: border-box;
-        width: 20px;
-        height: 20px;
-        border: 2px solid currentcolor;
-        border-right-color: transparent;
-        border-radius: 50%;
-        opacity: 0.7;
-        animation: boot-spin 0.8s linear infinite;
+      /* 首屏用站点图标里的鲸鱼：与登录页、加载动画同一形象。 */
+      #boot-splash .boot-whale {
+        position: relative;
+        width: 96px;
+        height: 96px;
       }
-      @keyframes boot-spin {
-        to {
-          transform: rotate(1turn);
+      #boot-splash .boot-whale::before {
+        position: absolute;
+        inset: -26px;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, rgb(120 148 255 / 24%), transparent 72%);
+        content: '';
+      }
+      #boot-splash .boot-whale img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        filter: drop-shadow(0 10px 22px rgb(74 103 250 / 26%));
+        animation: boot-swim 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      #boot-splash .boot-bubbles {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      #boot-splash .boot-bubbles i {
+        position: absolute;
+        display: block;
+        border-radius: 50%;
+        background: rgb(120 148 255 / 55%);
+        opacity: 0;
+        animation: boot-bubble 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      #boot-splash .boot-bubbles i:nth-child(1) {
+        left: 74%;
+        top: 24%;
+        width: 9px;
+        height: 9px;
+        animation-delay: 0.1s;
+      }
+      #boot-splash .boot-bubbles i:nth-child(2) {
+        left: 84%;
+        top: 14%;
+        width: 6px;
+        height: 6px;
+        animation-delay: 0.9s;
+      }
+      #boot-splash .boot-bubbles i:nth-child(3) {
+        left: 66%;
+        top: 14%;
+        width: 4px;
+        height: 4px;
+        animation-delay: 1.7s;
+      }
+      #boot-splash .boot-text {
+        animation: boot-breathe 2.4s ease-in-out infinite;
+      }
+      #boot-splash .boot-dots {
+        display: flex;
+        gap: 5px;
+      }
+      #boot-splash .boot-dots i {
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: currentcolor;
+        animation: boot-dot 1.2s ease-in-out infinite;
+      }
+      #boot-splash .boot-dots i:nth-child(2) {
+        animation-delay: 0.15s;
+      }
+      #boot-splash .boot-dots i:nth-child(3) {
+        animation-delay: 0.3s;
+      }
+      @keyframes boot-dot {
+        0%,
+        100% {
+          opacity: 0.25;
+          transform: translateY(0);
+        }
+        40% {
+          opacity: 1;
+          transform: translateY(-3px);
+        }
+      }
+      @keyframes boot-swim {
+        0%,
+        100% {
+          transform: translate3d(0, 0, 0) rotate(-1.4deg);
+        }
+        50% {
+          transform: translate3d(0, -5%, 0) rotate(1.6deg);
+        }
+      }
+      @keyframes boot-bubble {
+        0% {
+          opacity: 0;
+          transform: translate3d(0, 40%, 0) scale(0.4);
+        }
+        25% {
+          opacity: 1;
+        }
+        100% {
+          opacity: 0;
+          transform: translate3d(6%, -110%, 0) scale(1);
+        }
+      }
+      @keyframes boot-breathe {
+        50% {
+          opacity: 0.55;
         }
       }
       @media (prefers-reduced-motion: reduce) {
-        #boot-splash .boot-spinner {
-          animation-duration: 2.4s;
+        #boot-splash .boot-whale img,
+        #boot-splash .boot-bubbles i,
+        #boot-splash .boot-text {
+          animation: none;
+        }
+        #boot-splash .boot-bubbles i {
+          opacity: 0.5;
         }
       }
     </style>
@@ -110,8 +212,12 @@
   <body>
     <div id="root"></div>
     <div id="boot-splash" role="status" aria-live="polite">
-      <div class="boot-spinner" aria-hidden="true"></div>
-      <div>DeepSeek Chat</div>
+      <div class="boot-whale" aria-hidden="true">
+        <img src="/favicon.svg" alt="" />
+        <span class="boot-bubbles"><i></i><i></i><i></i></span>
+      </div>
+      <div class="boot-text">DeepSeek Chat</div>
+      <div class="boot-dots" aria-hidden="true"><i></i><i></i><i></i></div>
     </div>
   </body>
 </html>
