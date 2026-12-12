@@ -1,6 +1,6 @@
 services:
   chat-server:
-    image: nevermindzzt/ds-chat-server:${CHAT_SERVER_IMAGE_TAG:-0.3.5}
+    image: nevermindzzt/ds-chat-server:${CHAT_SERVER_IMAGE_TAG:-0.3.6}
     pull_policy: always
     restart: unless-stopped
     env_file:
