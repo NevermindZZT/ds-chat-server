@@ -175,14 +175,32 @@ export const AuthGate = ({ children }: { children: ReactNode }) => {
   if (phase === 'ready') {
     return <>{children}</>
   }
+  // 连接阶段是整页加载动画：与首屏骨架用同一只鲸鱼，进入登录表单前不间断。
+  if (phase === 'loading') {
+    return (
+      <main className={styles.page}>
+        <div className={styles.loadingScreen} role="status" aria-live="polite">
+          <span className={styles.loadingMark}>
+            <span className={styles.markGlow} aria-hidden="true" />
+            <WhaleMark size={140} animated decorative />
+          </span>
+          <p className={styles.loadingTitle}>{text('DeepSeek Chat', 'DeepSeek Chat')}</p>
+          <p className={styles.loadingText}>{text('正在连接服务…', 'Connecting to the server…')}</p>
+          <span className={styles.loadingDots} aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        </div>
+      </main>
+    )
+  }
   const subtitle =
-    phase === 'loading'
-      ? text('正在连接服务…', 'Connecting to the server…')
-      : phase === 'unavailable'
-        ? text('暂时无法连接服务', 'The server is unreachable')
-        : phase === 'password'
-          ? text('设置新密码后继续', 'Set a new password to continue')
-          : text('登录后继续与 DeepSeek 对话', 'Sign in to continue with DeepSeek')
+    phase === 'unavailable'
+      ? text('暂时无法连接服务', 'The server is unreachable')
+      : phase === 'password'
+        ? text('设置新密码后继续', 'Set a new password to continue')
+        : text('登录后继续与 DeepSeek 对话', 'Sign in to continue with DeepSeek')
   return (
     <main className={styles.page}>
       <section className={styles.card} aria-labelledby="auth-title">
@@ -192,14 +210,7 @@ export const AuthGate = ({ children }: { children: ReactNode }) => {
             <WhaleMark size={116} animated decorative />
           </span>
           <h1 id="auth-title">{text('DeepSeek Chat', 'DeepSeek Chat')}</h1>
-          <p
-            className={styles.subtitle}
-            data-loading={phase === 'loading' || undefined}
-            role={phase === 'loading' ? 'status' : undefined}
-            aria-live={phase === 'loading' ? 'polite' : undefined}
-          >
-            {subtitle}
-          </p>
+          <p className={styles.subtitle}>{subtitle}</p>
         </header>
         {phase === 'unavailable' ? (
           <>

@@ -86,8 +86,8 @@
       /* 首屏用站点图标里的鲸鱼：与登录页、加载动画同一形象。 */
       #boot-splash .boot-whale {
         position: relative;
-        width: 96px;
-        height: 96px;
+        width: 140px;
+        height: 140px;
       }
       #boot-splash .boot-whale::before {
         position: absolute;
@@ -138,7 +138,15 @@
         animation-delay: 1.7s;
       }
       #boot-splash .boot-text {
+        margin-top: 6px;
+        color: #1b1b1c;
+        font-size: 19px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
         animation: boot-breathe 2.4s ease-in-out infinite;
+      }
+      html[data-theme='dark'] #boot-splash .boot-text {
+        color: #f2f3f5;
       }
       #boot-splash .boot-dots {
         display: flex;
