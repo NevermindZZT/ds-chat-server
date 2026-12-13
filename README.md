@@ -110,11 +110,13 @@ pnpm build
 
 ### DSH plugin
 
-Install the published plugin from npm:
+The plugin requires DSH 0.3.0 or newer. Install it from npm:
 
 ```sh
 dsh plugin --profile web add @nevermindzzt/dsh-chat-server
 ```
+
+After upgrading to this version, restart DSH: the plugin no longer ships a Chat agent preset and the **Chat** preset comes from DSH 0.3.0 itself, so the row the older version inserted disappears with the update and needs no manual cleanup.
 
 If pnpm uses a China mirror that has not synced this package yet, add the official registry or install the tarball:
 

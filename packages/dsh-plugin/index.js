@@ -3,13 +3,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
-import {
-  SESSION_FORMAT_VERSION,
-  Session,
-  SessionId,
-  SessionLogOffset,
-  SessionSeq,
-} from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { normalizeSessionTitle } from '@deepseek-ai/dsh-session-title'
 import {
   fetchMetaFromValue,
@@ -38,11 +32,12 @@ export const Config = Schema.object({
 })
 
 export const inject = [
+  'agents',
   'credentials',
   'connection',
-  'sessionPersistence',
-  'workspaceRegistry',
+  'sessionData',
   'skills',
+  'workspaceRegistry',
 ]
 
 /**
@@ -702,9 +697,7 @@ async function importServerSession(ctx, baseUrl, remoteSessionId, workspaceId, s
     )
   }
   const id = SessionId(randomUUID())
-  const header = {
-    version: SESSION_FORMAT_VERSION,
-    id,
+  const meta = {
     createdAt,
     cwd: workspace.path,
     isSeeded: false,
@@ -712,8 +705,10 @@ async function importServerSession(ctx, baseUrl, remoteSessionId, workspaceId, s
     // imported conversation under it instead of the deployment default.
     ...(agentPreset === undefined ? {} : { agentPreset }),
   }
+  signal?.throwIfAborted()
+  let data
   try {
-    Session.create(id, log.events, header)
+    data = await ctx.sessionData.create(id, meta, { seed: log.events, signal })
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     ctx.logger.warn(`dsh-chat-server: imported session failed DSH validation: ${reason}`)
@@ -724,19 +719,10 @@ async function importServerSession(ctx, baseUrl, remoteSessionId, workspaceId, s
     )
   }
 
-  signal?.throwIfAborted()
-  const handle = await ctx.sessionPersistence.create(header, { signal })
-  try {
-    await handle.append(log.events, { signal })
-    await handle.flush({ signal })
-  } finally {
-    await handle.close()
-  }
-  try {
-    ctx.get('sessionProjectionCache')?.coldSnapshot(header, SessionLogOffset(0), log.events)
-  } catch {
-    ctx.logger.warn('dsh-chat-server: session projection checkpoint failed')
-  }
+  // The Agent factory stores the seed, announces the Session (the projection cache
+  // writes its creation rows) and closes the data, so the store owns it from here.
+  const handle = await ctx.agents.createFromData(data, { mode: 'create', signal })
+  await handle.dispose()
   try {
     await workspace.attachSession(id)
   } catch {

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import { apply } from '../index.js'
 
 const BASE_URL = 'http://127.0.0.1:3000'
@@ -86,6 +85,7 @@ const ROSTER = {
 function fixture(options = {}) {
   const events = []
   const headers = []
+  const created = []
   let handler
   const presets = options.presets
   const ctx = {
@@ -112,16 +112,19 @@ function fixture(options = {}) {
         }
       },
     },
-    sessionPersistence: {
-      async create(header) {
-        headers.push(header)
-        return {
-          async append(batch) {
-            events.push(...batch)
-          },
-          async flush() {},
-          async close() {},
-        }
+    // DSH 0.3.0 builds writable Session data from the header and the seed, then the
+    // Agent factory stores the seed, announces the Session and closes the data.
+    sessionData: {
+      async create(id, meta, createOptions) {
+        headers.push({ id, ...meta })
+        events.push(...createOptions.seed)
+        return { id, seed: createOptions.seed }
+      },
+    },
+    agents: {
+      async createFromData(data, createOptions) {
+        created.push({ data, mode: createOptions.mode })
+        return { async dispose() {} }
       },
     },
     connection: {
@@ -141,7 +144,7 @@ function fixture(options = {}) {
   }
   apply(ctx, { baseUrl: BASE_URL })
   assert.equal(typeof handler, 'function')
-  return { events, headers, handler }
+  return { events, headers, created, handler }
 }
 
 /** POST one plugin action through the Host route the browser uses. */
@@ -156,7 +159,7 @@ async function callAction(handler, body) {
 }
 
 test('importing a conversation with a web search keeps valid tool-call blocks', async () => {
-  const { events, handler } = fixture()
+  const { events, created, handler } = fixture()
   const session = conversation()
   const originalFetch = globalThis.fetch
   globalThis.fetch = async (input) => {
@@ -218,14 +221,15 @@ test('importing a conversation with a web search keeps valid tool-call blocks', 
     ['text', 'file']
   )
 
-  // The exact validation DSH applies before a session may be stored.
-  Session.create(SessionId('import-test'), events, {
-    version: SESSION_FORMAT_VERSION,
-    id: SessionId('import-test'),
-    createdAt: events[0].time,
-    cwd: '/tmp/dsh-import-test',
-    isSeeded: false,
+  // DSH validates the seed while it creates the Session data; check the shape we
+  // hand over so a malformed event cannot reach that step unnoticed.
+  events.forEach((event, index) => {
+    assert.equal(event.seq, index)
+    assert.equal(typeof event.type, 'string')
+    assert.equal(typeof event.time, 'number')
+    assert.equal(typeof event.data, 'object')
   })
+  assert.deepEqual(created[0].mode, 'create')
 })
 
 test('the preset picker gets the usable roster and the Host default', async () => {

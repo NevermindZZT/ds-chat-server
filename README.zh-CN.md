@@ -110,11 +110,13 @@ pnpm build
 
 ### 安装 DSH 插件
 
-从 npm 安装插件：
+插件要求 DSH 0.3.0 或更新版本；从 npm 安装：
 
 ```sh
 dsh plugin --profile web add @nevermindzzt/dsh-chat-server
 ```
+
+升级到本版本后重启 DSH，插件不再自带 Chat Agent 预设，改用 DSH 0.3.0 自带的 **Chat** 预设；旧版本插入的预设行会随插件更新消失，无需手动清理。
 
 如果 pnpm 使用国内镜像且尚未同步该包，可临时指定官方 registry 或直接安装 tarball：
 
