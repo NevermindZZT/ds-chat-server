@@ -18,7 +18,7 @@ export type ThemePreference = 'light' | 'dark' | 'system'
 
 /**
  * 本机设置，存 localStorage：语言、主题、位置、朗读音色、默认模型与思考等级、智能搜索开关、
- * 内容宽度、侧边栏收起状态；其中模型、思考等级、位置、朗读音色、搜索与内容宽度按账号同步。
+ * GenUI 开关、内容宽度、侧边栏收起状态；其中模型、思考等级、位置、朗读音色、搜索、GenUI 与内容宽度按账号同步。
  */
 type Settings = {
   apiKey: string | null
@@ -33,6 +33,10 @@ type Settings = {
   /** 新会话默认思考等级；off 表示关闭思考 */
   effort: ReasoningEffort
   search: boolean
+  /** 是否允许模型在回答中用 dsh-ui 围栏生成静态界面 */
+  genui: boolean
+  /** 部署是否启用了 GenUI（GENUI_ENABLED）；关闭时账号开关不生效 */
+  genuiAvailable: boolean
   siderCollapsed: boolean
 }
 
@@ -47,6 +51,7 @@ const KEYS = {
   /** 旧版只有深度思考开关，用于迁移 */
   legacyThinking: 'chat-demo:thinking',
   search: 'chat-demo:search',
+  genui: 'chat-demo:genui',
   contentWidth: CONTENT_WIDTH_KEY,
   siderCollapsed: 'chat-demo:sider-collapsed',
   /** 记录本地偏好属于哪个账号，避免切换账号时泄漏上一账号的设置 */
@@ -142,6 +147,8 @@ export const useSettings = create<Settings>(() => ({
   model: initialModel(),
   effort: initialEffort(),
   search: read(KEYS.search) === 'true',
+  genui: read(KEYS.genui) !== 'false',
+  genuiAvailable: true,
   contentWidth: initialContentWidth(),
   siderCollapsed: read(KEYS.siderCollapsed) === 'true',
 }))
@@ -156,6 +163,7 @@ type SyncedPreferences = {
   location: UserLocation | null
   ttsVoice: TtsVoice
   search: boolean
+  genui: boolean
   contentWidth: ContentWidth
 }
 
@@ -170,14 +178,21 @@ const syncedSnapshot = (): SyncedPreferences => {
     location: state.location,
     ttsVoice: state.ttsVoice,
     search: state.search,
+    genui: state.genui,
     contentWidth: state.contentWidth,
   }
 }
 
 const hasLocalSyncedSettings = () =>
-  [KEYS.model, KEYS.effort, KEYS.location, KEYS.ttsVoice, KEYS.search, KEYS.contentWidth].some(
-    (key) => read(key) !== null
-  )
+  [
+    KEYS.model,
+    KEYS.effort,
+    KEYS.location,
+    KEYS.ttsVoice,
+    KEYS.search,
+    KEYS.genui,
+    KEYS.contentWidth,
+  ].some((key) => read(key) !== null)
 
 const pushPreferences = async () => {
   if (!preferenceSyncEnabled) {
@@ -227,6 +242,12 @@ const applySyncedPreferences = (preferences: Record<string, unknown>) => {
   if (typeof preferences.search === 'boolean') {
     setSearch(preferences.search)
   }
+  if (typeof preferences.genui === 'boolean') {
+    setGenui(preferences.genui)
+  } else {
+    // 旧账号偏好快照没有 genui 字段时使用默认开启，也避免切换账号后沿用上一账号的选择。
+    setGenui(true)
+  }
   if (isContentWidth(preferences.contentWidth)) {
     setContentWidth(preferences.contentWidth)
   }
@@ -262,6 +283,7 @@ export const loadUserPreferences = async (user: { id: string }) => {
       setLocation(null)
       setTtsVoice('stella')
       setSearch(false)
+      setGenui(true)
       setContentWidth('auto')
     } else if ((!owner && hasLocalSyncedSettings()) || owner === user.id) {
       // 升级迁移或服务端记录丢失：用当前本机设置补一次完整快照。
@@ -322,6 +344,16 @@ export const setSearch = (search: boolean) => {
   write(KEYS.search, String(search))
   useSettings.setState({ search })
   schedulePreferenceSync()
+}
+
+export const setGenui = (genui: boolean) => {
+  write(KEYS.genui, String(genui))
+  useSettings.setState({ genui })
+  schedulePreferenceSync()
+}
+
+export const setGenuiAvailable = (genuiAvailable: boolean) => {
+  useSettings.setState({ genuiAvailable })
 }
 
 export const setContentWidth = (contentWidth: ContentWidth) => {

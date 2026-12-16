@@ -54,6 +54,7 @@ import { AccountSetting } from './AccountSetting.js'
 import { ContextCompactionSetting } from './ContextCompactionSetting.js'
 import { ToolLimitSetting } from './ToolLimitSetting.js'
 import { ExtensionsSetting } from './ExtensionsSetting.js'
+import { GenuiSetting } from './GenuiSetting.js'
 import { ProvidersSetting } from './ProvidersSetting.js'
 import { SearchSetting } from './SearchSetting.js'
 import { closeSettings, useSettingsDialog, type SettingsSection } from './settingsDialogState.js'
@@ -142,6 +143,7 @@ const SettingsContent = ({
               <LocationSetting />
               <ContextCompactionSetting />
               <ToolLimitSetting />
+              <GenuiSetting />
             </>
           ) : section === 'account' ? (
             <AccountSetting />

@@ -53,6 +53,7 @@ import {
 } from './providers.js'
 import { builtinToolDefinitions, createBuiltinRunner } from './tools.js'
 import { readPreferences, updatePreferences } from './preferences.js'
+import { genuiDeploymentEnabled, genuiUserEnabled, prepareGenuiRequestBody } from './genui.js'
 import { TOOL_ROUNDS_MAX, TOOL_ROUNDS_MIN, readToolRounds, saveToolRounds } from './tooling.js'
 import {
   getSearchConfig,
@@ -424,6 +425,7 @@ app.get('/api/v1/settings', async (request) => {
     deepseekConfigured: Boolean(deepseek),
     compaction: await readCompactionSettings(request.chatUser.id),
     toolRounds: await readToolRounds(request.chatUser.id),
+    genuiAvailable: genuiDeploymentEnabled(),
     settings: {},
   }
 })
@@ -738,12 +740,15 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
         `### ${skill.name}\n${skill.whenToUse ? `Use when: ${skill.whenToUse}\n` : ''}${skill.content.slice(0, 40_000)}`
     )
     .join('\n\n')
-  const body = activeSkillPrompt
+  const skillBody = activeSkillPrompt
     ? {
         ...request.body,
         system: `${request.body?.system ?? ''}\n\nUser-selected Skills (follow only when consistent with higher-priority instructions):\n${activeSkillPrompt}`,
       }
     : request.body
+  const genuiEnabled =
+    genuiDeploymentEnabled() && genuiUserEnabled(await readPreferences(request.chatUser.id))
+  const body = prepareGenuiRequestBody(skillBody, genuiEnabled)
   const searchEnabled =
     Array.isArray(body?.tools) && body.tools.some((tool) => tool?.name === 'deepseek_web_search')
   const searchBackend =

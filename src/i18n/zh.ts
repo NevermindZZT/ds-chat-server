@@ -362,6 +362,11 @@ export const zh = {
   toolRoundLimit: '最多轮次',
   toolRoundSaved: '工具轮次已保存。',
   toolRoundSaveFailed: '工具轮次保存失败。',
+  genuiSettings: '生成式界面',
+  genuiEnabled: '允许模型生成界面组件',
+  genuiDescription:
+    '开启后，模型可以在回答中用表格、指标卡、步骤、时间线和图表等只读组件展示信息；组件不执行脚本，也不发起交互操作。',
+  genuiUnavailable: '当前部署已通过 GENUI_ENABLED 关闭生成式界面。',
   skillFolderImport: '导入 Skill 文件夹',
   skillFolderHint: '选择包含一个或多个 SKILL.md 的文件夹；引用的文本资源也会一并导入。',
   skillFolderEmpty: '所选文件夹中没有找到 SKILL.md。',

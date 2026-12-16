@@ -48,6 +48,9 @@ const sanitizePreferences = (value) => {
   if (typeof value.search === 'boolean') {
     preferences.search = value.search
   }
+  if (typeof value.genui === 'boolean') {
+    preferences.genui = value.genui
+  }
   if (CONTENT_WIDTHS.has(value.contentWidth)) {
     preferences.contentWidth = value.contentWidth
   }
@@ -102,6 +105,12 @@ export const updatePreferences = async (userId, input) => {
       throw new Error('Invalid search preference.')
     }
     next.search = input.search
+  }
+  if ('genui' in input) {
+    if (typeof input.genui !== 'boolean') {
+      throw new Error('Invalid GenUI preference.')
+    }
+    next.genui = input.genui
   }
   if ('contentWidth' in input) {
     if (!CONTENT_WIDTHS.has(input.contentWidth)) {

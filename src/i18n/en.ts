@@ -377,6 +377,11 @@ export const en = {
   toolRoundLimit: 'Maximum rounds',
   toolRoundSaved: 'Tool rounds saved.',
   toolRoundSaveFailed: 'Unable to save tool rounds.',
+  genuiSettings: 'Generative UI',
+  genuiEnabled: 'Allow generated UI blocks',
+  genuiDescription:
+    'When enabled, the model can present information with read-only tables, stat cards, steps, timelines, and charts. Components run no scripts and trigger no actions.',
+  genuiUnavailable: 'Generative UI is disabled for this deployment by GENUI_ENABLED.',
   skillFolderImport: 'Import Skill folder',
   skillFolderHint:
     'Select a folder containing one or more SKILL.md files; referenced text resources are imported too.',

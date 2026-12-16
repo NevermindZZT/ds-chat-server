@@ -9,6 +9,8 @@ import type {
   Table as TableNode,
 } from 'mdast'
 import { CitationLink } from '../search/CitationLink.js'
+import { GenUIBlock } from '../genui/GenUIBlock.js'
+import { isGenuiFence } from '../../services/genui/fences.js'
 import { CodeBlock } from './CodeBlock.js'
 import { ImageAsLink, Link } from './Link.js'
 import { InlineMath, MathBlock } from './MathFormula.js'
@@ -192,7 +194,14 @@ const MarkdownBlockContentOrDefinitionContent = memo(
             </p>
           )
         case 'code':
-          return (
+          return isGenuiFence(node.lang) ? (
+            <GenUIBlock
+              key={index}
+              source={node.value}
+              lang={node.lang || 'dsh-ui'}
+              loading={loading}
+            />
+          ) : (
             <CodeBlock
               key={index}
               code={node.value}

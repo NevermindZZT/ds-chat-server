@@ -5,6 +5,8 @@ import { IconRefreshOutline16, IconWarningOutline16 } from '../base/icons.js'
 import { describeReply } from '../../services/chat/describe.js'
 import { canContinueReply } from '../../services/chat/reply.js'
 import { continueReply, regenerateReply } from '../../services/chat/store.js'
+import { stripGenuiFences } from '../../services/genui/fences.js'
+import { useSettings } from '../../services/settings.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import type { AssistantMessage as AssistantMessageType } from '../../services/chat/types.js'
 import { openSettings } from '../settings/settingsDialogState.js'
@@ -51,7 +53,10 @@ export const AssistantMessage = memo(function AssistantMessage({
   // 安全拒绝：已下发的思考与正文按协议丢弃，只显示模板答复。
   const refused = message.stopReason === 'refusal'
   const answer = refused ? null : view.answer
-  const responseText = [answer?.text, notice?.presentation === 'response' ? notice.text : null]
+  const genuiEnabled = useSettings((state) => state.genui && state.genuiAvailable)
+  const answerText =
+    answer && genuiEnabled ? stripGenuiFences(answer.text) : (answer?.text ?? null)
+  const responseText = [answerText, notice?.presentation === 'response' ? notice.text : null]
     .filter(Boolean)
     .join('\n\n')
   const copyText = responseText || notice?.text

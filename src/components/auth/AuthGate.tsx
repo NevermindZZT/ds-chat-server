@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { loadUserPreferences, setApiKey } from '../../services/settings.js'
+import { loadUserPreferences, setApiKey, setGenuiAvailable } from '../../services/settings.js'
 import { setBrowserToken } from '../../services/browserToken.js'
 import { WhaleMark } from '../base/WhaleMark.js'
 import styles from './AuthGate.module.css'
@@ -52,6 +52,9 @@ async function loadServerSettings() {
   }
   const value = await response.json()
   setApiKey(value.apiKeyConfigured ? 'configured' : null)
+  if (typeof value.genuiAvailable === 'boolean') {
+    setGenuiAvailable(value.genuiAvailable)
+  }
 }
 
 export const AuthGate = ({ children }: { children: ReactNode }) => {
