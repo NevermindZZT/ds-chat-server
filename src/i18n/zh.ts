@@ -365,8 +365,14 @@ export const zh = {
   genuiSettings: '生成式界面',
   genuiEnabled: '允许模型生成界面组件',
   genuiDescription:
-    '开启后，模型可以在回答中用表格、指标卡、步骤、时间线和图表等只读组件展示信息；组件不执行脚本，也不发起交互操作。',
+    '开启后，模型可以在回答中渲染表格、图表、表单、标签页和测验等交互组件。组件状态按内容保存在本机；组件动作会作为消息发回模型并更新界面；非法内容会回退为代码块。',
   genuiUnavailable: '当前部署已通过 GENUI_ENABLED 关闭生成式界面。',
+  genuiActionPrompt:
+    '[genui-action] {action}。用户刚刚在界面中触发了动作 "{action}"，请根据组件数据执行相应操作，并用 dsh-ui 输出更新后的界面。{payload}',
+  genuiActionPayload: ' 组件数据: {json}',
+  genuiActionTriggered: '界面操作',
+  genuiActionBusy: '请等待当前回答完成后再操作界面。',
+  genuiActionFailed: '界面操作发送失败，请稍后重试。',
   skillFolderImport: '导入 Skill 文件夹',
   skillFolderHint: '选择包含一个或多个 SKILL.md 的文件夹；引用的文本资源也会一并导入。',
   skillFolderEmpty: '所选文件夹中没有找到 SKILL.md。',

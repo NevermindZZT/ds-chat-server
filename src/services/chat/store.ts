@@ -29,6 +29,7 @@ import {
   prepareDraftMessage,
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
+import { createGenuiActionMessage } from '../genui/actions.js'
 import {
   applyEvent,
   canContinueReply,
@@ -842,6 +843,42 @@ export const sendMessage = (targetSessionId: string | null) => {
   }
   persist(sessionId)
   clearSentDraft(targetSessionId)
+  void streamReply(sessionId, reply, { history, question })
+  return true
+}
+
+/** 界面动作作为一条用户消息进入当前会话，并立即请求模型输出更新后的界面。 */
+export const sendGenuiAction = (
+  sessionId: string,
+  action: string,
+  payload: Record<string, unknown>
+): boolean => {
+  if (get().importingHistory || !get().ready) {
+    return false
+  }
+  if (deletingSessions.has(sessionId) || getStreamController(sessionId)) {
+    return false
+  }
+  const session = getSession(sessionId)
+  const name = action.trim()
+  if (!session || !name) {
+    return false
+  }
+  const now = Date.now()
+  const history = getVisibleMessages(session)
+  const question: UserMessage = {
+    id: createId(),
+    role: 'user',
+    content: createGenuiActionMessage(name, payload),
+    files: [],
+    createdAt: now,
+  }
+  const reply = createReply(session)
+  updateSession(sessionId, (current) => ({
+    ...appendBranch(current, history.at(-1)?.id ?? null, [question, reply]),
+    updatedAt: now,
+  }))
+  persist(sessionId)
   void streamReply(sessionId, reply, { history, question })
   return true
 }

@@ -1,18 +1,20 @@
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
-import { memo } from 'react'
+import { memo, useCallback, useMemo } from 'react'
 import { IconRefreshOutline16, IconWarningOutline16 } from '../base/icons.js'
 import { describeReply } from '../../services/chat/describe.js'
 import { canContinueReply } from '../../services/chat/reply.js'
-import { continueReply, regenerateReply } from '../../services/chat/store.js'
+import { continueReply, regenerateReply, sendGenuiAction } from '../../services/chat/store.js'
 import { stripGenuiFences } from '../../services/genui/fences.js'
 import { useSettings } from '../../services/settings.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import type { AssistantMessage as AssistantMessageType } from '../../services/chat/types.js'
-import { openSettings } from '../settings/settingsDialogState.js'
+import { ensureApiKey, openSettings } from '../settings/settingsDialogState.js'
 import { IconButton } from '../base/IconButton.js'
 import { Button } from '../base/Button.js'
+import { showToast } from '../base/toastState.js'
 import { Markdown } from '../markdown/Markdown.js'
+import { GenuiHostProvider } from '../genui/GenuiHostContext.js'
 import { SiteThumbnails } from '../search/SiteLogo.js'
 import { toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js'
 import { ReadAloudButton } from './ReadAloudButton.js'
@@ -62,8 +64,28 @@ export const AssistantMessage = memo(function AssistantMessage({
   const copyText = responseText || notice?.text
   const waiting = streaming && view.steps.length === 0 && !view.answer && !message.thinking
   const summaryEntry = `${message.id}-summary`
+  const onGenuiAction = useCallback(
+    (action: string, payload: Record<string, unknown>) => {
+      if (busy) {
+        showToast({ key: 'genuiActionBusy' })
+        return
+      }
+      if (!ensureApiKey()) {
+        return
+      }
+      if (!sendGenuiAction(sessionId, action, payload)) {
+        showToast({ key: 'genuiActionFailed' })
+      }
+    },
+    [busy, sessionId]
+  )
+  const genuiHost = useMemo(
+    () => ({ action: onGenuiAction, stateBase: sessionId }),
+    [onGenuiAction, sessionId]
+  )
   return (
-    <div className={styles.message}>
+    <GenuiHostProvider value={genuiHost}>
+      <div className={styles.message}>
       {refused ? null : (
         <ReplyArea
           message={message}
@@ -180,6 +202,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           ) : null}
         </div>
       )}
-    </div>
+      </div>
+    </GenuiHostProvider>
   )
 })

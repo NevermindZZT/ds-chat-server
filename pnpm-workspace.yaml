@@ -3,5 +3,9 @@ packages:
 # pnpm 12 reads allowBuilds; the Docker builder still uses pnpm 10, which reads onlyBuiltDependencies.
 allowBuilds:
   esbuild: true
+  core-js: true
+minimumReleaseAgeExclude:
+  - '@changfenhuang/dsh-genui@0.18.2'
 onlyBuiltDependencies:
   - esbuild
+  - core-js

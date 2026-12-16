@@ -200,6 +200,7 @@ const MarkdownBlockContentOrDefinitionContent = memo(
               source={node.value}
               lang={node.lang || 'dsh-ui'}
               loading={loading}
+              position={node.position?.start.offset}
             />
           ) : (
             <CodeBlock

@@ -1,5 +1,7 @@
+import { GENUI_SYSTEM_PROMPT } from './genui-prompt.js'
+
 /**
- * GenUI：把模型正文里的 dsh-ui 围栏作为受控静态组件展示。
+ * GenUI：把模型正文里的 dsh-ui 围栏作为受控交互组件展示。
  * 开关分两层：GENUI_ENABLED 是部署级总开关（默认开启），账号偏好 genui 为个人开关（缺省开启）。
  * 历史里的围栏会原样保存在会话中供界面回放，发给模型前折叠成占位符，避免 JSON 占用上下文。
  */
@@ -13,39 +15,6 @@ export const genuiDeploymentEnabled = () => {
 
 export const genuiUserEnabled = (preferences) => preferences?.genui !== false
 
-export const GENUI_SYSTEM_PROMPT = [
-  'You may render structured visual blocks in the visible answer with a fenced code block whose info string is exactly dsh-ui and whose body is a single JSON object: {"items":[...]}. The UI renders natively as static components; it is not shown as code. Use it only when a visual layout genuinely helps (for example a comparison table, key metrics, a chart, steps, or a timeline). Simple answers and casual conversation should stay plain Markdown. Never mention the JSON format, fence, or component names to the user.',
-  '',
-  'Rules for dsh-ui blocks:',
-  '- Output valid JSON only: double-quoted keys and strings, no comments, no trailing commas, no Markdown outside strings. The whole fence must be valid JSON.',
-  '- The root must be an object with an items array. Use only the component types listed below. The interface is static: do not use forms, buttons, inputs, tabs, HTML, SVG, images, actions, or interactive components; unsupported nodes are dropped.',
-  '- At most 2 dsh-ui blocks per answer. Keep the whole block under 32,000 characters, at most 200 nodes and nesting depth 8. Keep tables to at most 50 rows and 12 columns, lists to 50 items, and charts to 60 points per series and 6 series.',
-  '- Do not repeat in the UI the same information already stated right next to it. Use normal Markdown prose for explanations, and let one component carry one task.',
-  '- Every user-visible label, title, and content string must use the conversation language. JSON keys and component type names stay unchanged.',
-  '- Plain text content may use newline characters as \\n and inline Markdown: **bold**, *italic*, `code`, and [label](https://example.com). Do not use HTML, images, or fenced code inside string fields.',
-  '',
-  'Supported components and fields:',
-  '- text: {type:"text", content, size?:"display|h1|h2|h3|body|muted|caption", tone?:"info|success|warning|danger|muted", align?:"left|center|right", mono?:boolean}',
-  '- row / col: {type:"row"|"col", items:[nodes], gap?:number (0-48), row wrap?:boolean, row justify?:"start|center|end|between", col width?:number (1-100)}',
-  '- grid: {type:"grid", cols?:number (1-6, alias columns), items:[nodes]}; any direct child may add span:number',
-  '- card: {type:"card", title?, tone?:"info|success|warning|danger", flat?:boolean, items:[nodes]}',
-  '- divider: {type:"divider", label?}; spacer: {type:"spacer"}',
-  '- list: {type:"list", items:[string | {title?, desc?}]}',
-  '- keyvalue: {type:"keyvalue", pairs:[{key, value}]}',
-  '- callout: {type:"callout", tone:"info|success|warning|error", title?, content}',
-  '- badge: {type:"badge", label, tone?:"success|warning|danger|accent|info|muted"}',
-  '- stat: {type:"stat", label, value, delta?, size?:"hero", spark?:number[] (2-60 numbers)}',
-  '- progress: {type:"progress", label?, value:number (0-100), valueLabel?}',
-  '- steps: {type:"steps", current?:number (0-based), steps:[{title, desc?}]}',
-  '- timeline: {type:"timeline", items:[{title, desc?, time?}]}',
-  '- table: {type:"table", columns:[string], rows:[[string|number]], types?:["text|num|badge|delta"]}; types align/style columns; use concise cells',
-  '- chart: {type:"chart", kind:"bars|line|donut", title?, data?:[{label, value}], series?:[{label, data:[{label?, value}]}], horizontal?:boolean, stacked?:boolean}; use data for donut; use data or series for bars/line; omit colors to follow the theme',
-  '- code: {type:"code", lang?, code}; code max 12,000 characters',
-  '- diff: {type:"diff", diffs:[{path, oldText?:string|null, newText?:string}]}',
-  '- link: {type:"link", label, href}; href must be http(s) or mailto',
-  '',
-  'Choose the component that fits the content: table for comparison, chart for trend or proportion, steps for process, timeline for sequence, callout for one key warning or summary, keyvalue for compact facts. It is fine to output no dsh-ui block when plain text is clearer.',
-].join('\n')
 
 const normalizeFenceLanguage = (info) => {
   const token = String(info ?? '').trim().split(/\s+/)[0] ?? ''

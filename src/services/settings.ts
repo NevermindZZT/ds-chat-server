@@ -33,7 +33,7 @@ type Settings = {
   /** 新会话默认思考等级；off 表示关闭思考 */
   effort: ReasoningEffort
   search: boolean
-  /** 是否允许模型在回答中用 dsh-ui 围栏生成静态界面 */
+  /** 是否允许模型在回答中用 dsh-ui 围栏生成交互界面 */
   genui: boolean
   /** 部署是否启用了 GenUI（GENUI_ENABLED）；关闭时账号开关不生效 */
   genuiAvailable: boolean

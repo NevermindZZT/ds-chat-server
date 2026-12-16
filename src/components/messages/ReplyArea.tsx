@@ -135,6 +135,7 @@ const StepItem = ({
             loading={thinking}
             cacheKey={`${message.id}-${step.key}`}
             disableLink
+            disableGenui
           />
         </ContentItem>
       )

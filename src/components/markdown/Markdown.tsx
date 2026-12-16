@@ -2,6 +2,7 @@ import { memo, useMemo } from 'react'
 import type { Source } from '../../services/chat/view.js'
 import { toMdAst } from '../../services/markdown/parse.js'
 import { useScrollToBottom } from '../messages/scrollContext.js'
+import { GenuiHostProvider, useGenuiHost } from '../genui/GenuiHostContext.js'
 import { MarkdownAstRenderer } from './MarkdownAstRenderer.js'
 import { useThrottleMarkdownRender } from './useThrottleMarkdownRender.js'
 import './markdown.css'
@@ -18,6 +19,9 @@ export const Markdown = memo(function Markdown({
   className,
   disableLink,
   sources,
+  onGenuiAction,
+  stateBase,
+  disableGenui,
 }: {
   content: string
   loading: boolean
@@ -25,20 +29,42 @@ export const Markdown = memo(function Markdown({
   className?: string
   disableLink: boolean
   sources?: Source[]
+  onGenuiAction?: (action: string, payload: Record<string, unknown>) => void
+  stateBase?: string
+  disableGenui?: boolean
 }) {
   const scrollToBottom = useScrollToBottom()
+  const parentHost = useGenuiHost()
   const throttledMarkdown = useThrottleMarkdownRender(content, loading)
   const ast = useMemo(
     () => (throttledMarkdown ? toMdAst(throttledMarkdown, { sources, disableLink }) : null),
     [throttledMarkdown, sources, disableLink]
   )
+  const genuiHost = useMemo(
+    () => ({
+      action: onGenuiAction ?? parentHost.action,
+      stateBase: stateBase ?? (parentHost.stateBase ? `${parentHost.stateBase}:${cacheKey}` : cacheKey),
+      disabled: disableGenui === true || parentHost.disabled === true,
+    }),
+    [
+      onGenuiAction,
+      parentHost.action,
+      parentHost.stateBase,
+      parentHost.disabled,
+      stateBase,
+      cacheKey,
+      disableGenui,
+    ]
+  )
   return ast ? (
-    <MarkdownAstRenderer
-      key={cacheKey}
-      className={className}
-      ast={ast}
-      loading={loading}
-      onUpdate={scrollToBottom}
-    />
+    <GenuiHostProvider value={genuiHost}>
+      <MarkdownAstRenderer
+        key={cacheKey}
+        className={className}
+        ast={ast}
+        loading={loading}
+        onUpdate={scrollToBottom}
+      />
+    </GenuiHostProvider>
   ) : null
 })

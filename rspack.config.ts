@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from '@rspack/cli'
@@ -7,6 +8,8 @@ import { rspack, type Configuration } from '@rspack/core'
 const dev = process.env.NODE_ENV !== 'production'
 const targets = ['chrome >= 105', 'edge >= 105', 'safari >= 16', 'firefox >= 110']
 const root = path.dirname(fileURLToPath(import.meta.url))
+const require = createRequire(import.meta.url)
+const genuiPackageDir = path.dirname(require.resolve('@changfenhuang/dsh-genui/package.json'))
 const { version } = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8')
 ) as { version: string }
@@ -43,6 +46,17 @@ export const createConfig = ({ apiOrigin = '/api' }: ConfigOptions = {}): Config
     extensions: ['.tsx', '.ts', '.js'],
     // 将 .js 导入路径解析到同名 .ts、.tsx 或 .js 文件
     extensionAlias: { '.js': ['.ts', '.tsx', '.js'] },
+    alias: {
+      // GenUI 的代码块/diff/JSON 展示组件在 DSH 里来自 ui-primitives；独立站点用本地实现替代。
+      '@deepseek-ai/dsh-client-ui-primitives': path.resolve(
+        root,
+        'src/components/genui/dshPrimitivesShim.tsx'
+      ),
+      // 让 GenUI 内置文案跟随站点语言设置。
+      '@genui-runtime-locale': path.join(genuiPackageDir, 'src/client/i18n/index.ts'),
+      // 复用 DSH 的围栏修复/解析流程（含流式部分渲染与容错）。
+      '@genui-fence-resolve': path.join(genuiPackageDir, 'src/shared/fence-resolve.ts'),
+    },
   },
   module: {
     // CSS Modules 使用默认导出：`import styles from './x.module.css'`
@@ -54,6 +68,21 @@ export const createConfig = ({ apiOrigin = '/api' }: ConfigOptions = {}): Config
       {
         test: /\.(j|t)sx?$/,
         exclude: /[\\/]node_modules[\\/]/,
+        loader: 'builtin:swc-loader',
+        options: {
+          jsc: {
+            parser: { syntax: 'typescript', tsx: true },
+            transform: { react: { runtime: 'automatic', development: dev } },
+            externalHelpers: true,
+          },
+          env: { targets },
+        },
+        type: 'javascript/auto',
+      },
+      {
+        // GenUI embed 的发行包提供 TS 源码，嵌入方负责转译。
+        test: /\.(j|t)sx?$/,
+        include: /@changfenhuang[\\/]dsh-genui[\\/]/,
         loader: 'builtin:swc-loader',
         options: {
           jsc: {
@@ -80,6 +109,13 @@ export const createConfig = ({ apiOrigin = '/api' }: ConfigOptions = {}): Config
       patterns: [
         { from: path.resolve(root, 'LICENSE'), to: 'LICENSE', toType: 'file' },
         { from: path.resolve(root, 'src/favicon.svg'), to: 'favicon.svg', toType: 'file' },
+        // GenUI 的可选渲染引擎（ECharts、Mermaid、Three.js、图标、地图）按需加载。
+        { from: path.join(genuiPackageDir, 'lib/assets'), to: 'genui-assets' },
+        { from: path.join(genuiPackageDir, 'LICENSE'), to: 'genui-assets/LICENSE.txt' },
+        {
+          from: path.join(genuiPackageDir, 'THIRD_PARTY_NOTICES.md'),
+          to: 'genui-assets/THIRD_PARTY_NOTICES.md',
+        },
       ],
     }),
   ],

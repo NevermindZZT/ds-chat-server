@@ -380,8 +380,14 @@ export const en = {
   genuiSettings: 'Generative UI',
   genuiEnabled: 'Allow generated UI blocks',
   genuiDescription:
-    'When enabled, the model can present information with read-only tables, stat cards, steps, timelines, and charts. Components run no scripts and trigger no actions.',
+    'When enabled, the model can render interactive tables, charts, forms, tabs, and quizzes. Component state is saved locally; actions are sent back to the model as messages to update the UI; invalid blocks fall back to code.',
   genuiUnavailable: 'Generative UI is disabled for this deployment by GENUI_ENABLED.',
+  genuiActionPrompt:
+    '[genui-action] {action}. The user just triggered the action "{action}" in the interface. Carry it out using the component data, then reply with an updated dsh-ui fence.{payload}',
+  genuiActionPayload: ' Component data: {json}',
+  genuiActionTriggered: 'UI action',
+  genuiActionBusy: 'Wait for the current reply to finish before using the interface.',
+  genuiActionFailed: 'Unable to send the interface action. Try again.',
   skillFolderImport: 'Import Skill folder',
   skillFolderHint:
     'Select a folder containing one or more SKILL.md files; referenced text resources are imported too.',

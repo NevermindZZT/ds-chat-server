@@ -1,0 +1,36 @@
+/* 将 GenUI 嵌入现有 Markdown 回复：只做宿主样式隔离，组件外观由 GenUI 运行时负责。 */
+.mount {
+  min-width: 0;
+  margin: 12px 0;
+}
+
+/* 站点 Markdown 的链接装饰会带入额外边框与负边距，GenUI 内部统一恢复为普通下划线链接。 */
+:global(.ds-markdown) .mount a {
+  position: static;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--dsl-g-accent, var(--dsw-alias-brand-text));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 站点的行内代码规则优先级更高；按 GenUI 自身的 inlineCode 样式还原。 */
+:global(.ds-markdown) .mount code {
+  display: inline;
+  box-sizing: content-box;
+  padding: 1px 5px;
+  border: 1px solid var(--dsl-g-border-surface, transparent);
+  border-radius: 5px;
+  background: var(--dsl-g-surface, var(--dsw-alias-markdown-inline-code));
+  color: inherit;
+  font-family: var(--dsl-g-font-mono, var(--ds-font-family-code));
+  font-size: 0.92em !important;
+  line-height: inherit;
+  white-space: nowrap;
+}
+
+/* 表格默认宽度交给 GenUI 自己的 .table/.tableWrap 控制。 */
+:global(.ds-markdown) .mount table {
+  max-width: none;
+}
