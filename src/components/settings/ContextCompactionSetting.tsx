@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import settingStyles from './Settings.module.css'
+import { SettingSlider } from './SettingSlider.js'
+import { SettingSwitch } from './SettingSwitch.js'
 import styles from './ContextCompactionSetting.module.css'
 
 type Settings = {
@@ -88,77 +90,42 @@ export const ContextCompactionSetting = () => {
     }, 450)
   }
 
-  const range = (
-    label: string,
-    value: number,
-    min: number,
-    max: number,
-    step: number,
-    onChange: (value: number) => void,
-    display: string
-  ) => (
-    <div className={`${settingStyles.cell} ${styles.rangeCell}`}>
-      <div className={styles.rangeLabel}>
-        <span className={settingStyles.label}>{label}</span>
-        <b>{display}</b>
-      </div>
-      <input
-        aria-label={label}
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(event) => onChange(Number(event.target.value))}
-      />
-    </div>
-  )
-
   return (
     <div className={styles.list} aria-labelledby="context-compaction-title">
-      <div className={settingStyles.cell}>
-        <div className={settingStyles.label} id="context-compaction-title">
-          {t('contextCompactionSettings')}
-        </div>
-        <div className={settingStyles.description}>{t('contextCompactionDescription')}</div>
-      </div>
-      <div className={`${settingStyles.cell} ${styles.toggleCell}`}>
-        <label className={styles.toggle}>
-          <input
-            type="checkbox"
-            checked={settings.autoEnabled}
-            onChange={(event) => update({ ...settings, autoEnabled: event.target.checked })}
-          />
-          <span>{t('contextAutoEnabled')}</span>
-        </label>
-      </div>
-      {range(
-        t('contextTriggerRatio'),
-        Math.round(settings.triggerRatio * 100),
-        50,
-        95,
-        1,
-        (value) => update({ ...settings, triggerRatio: value / 100 }),
-        `${Math.round(settings.triggerRatio * 100)}%`
-      )}
-      {range(
-        t('contextTargetRatio'),
-        Math.round(settings.targetRatio * 100),
-        25,
-        75,
-        1,
-        (value) => update({ ...settings, targetRatio: value / 100 }),
-        `${Math.round(settings.targetRatio * 100)}%`
-      )}
-      {range(
-        t('contextRecentTurns'),
-        settings.retainRecentTurns,
-        1,
-        12,
-        1,
-        (value) => update({ ...settings, retainRecentTurns: value }),
-        String(settings.retainRecentTurns)
-      )}
+      <SettingSwitch
+        id="context-compaction-title"
+        label={t('contextCompactionSettings')}
+        description={t('contextCompactionDescription')}
+        checked={settings.autoEnabled}
+        onChange={(autoEnabled) => update({ ...settings, autoEnabled })}
+      />
+      <SettingSlider
+        label={t('contextTriggerRatio')}
+        value={Math.round(settings.triggerRatio * 100)}
+        min={50}
+        max={95}
+        step={1}
+        display={`${Math.round(settings.triggerRatio * 100)}%`}
+        onChange={(value) => update({ ...settings, triggerRatio: value / 100 })}
+      />
+      <SettingSlider
+        label={t('contextTargetRatio')}
+        value={Math.round(settings.targetRatio * 100)}
+        min={25}
+        max={75}
+        step={1}
+        display={`${Math.round(settings.targetRatio * 100)}%`}
+        onChange={(value) => update({ ...settings, targetRatio: value / 100 })}
+      />
+      <SettingSlider
+        label={t('contextRecentTurns')}
+        value={settings.retainRecentTurns}
+        min={1}
+        max={12}
+        step={1}
+        display={String(settings.retainRecentTurns)}
+        onChange={(value) => update({ ...settings, retainRecentTurns: value })}
+      />
       <div className={`${settingStyles.cell} ${styles.status}`} role="status" aria-live="polite">
         {status}
       </div>

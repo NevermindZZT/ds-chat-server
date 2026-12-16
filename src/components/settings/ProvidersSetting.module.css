@@ -164,23 +164,23 @@
   line-height: 16px;
 }
 
-.checkbox {
+.switchRow {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
-  cursor: pointer;
+  justify-content: space-between;
+  gap: 16px;
 }
 
-.checkbox input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--dsw-alias-brand-primary);
-  cursor: pointer;
+.switchText {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.switchLabel {
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .modelsHeader {
@@ -380,6 +380,16 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 14px;
+}
+
+.flagRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
 }
 
 .inlineField {

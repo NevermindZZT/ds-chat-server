@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import settingStyles from './Settings.module.css'
+import { SettingSlider } from './SettingSlider.js'
 import styles from './ToolLimitSetting.module.css'
 
 /** 与 server/tooling.js 的取值范围保持一致；默认值由部署侧 MAX_TOOL_ROUNDS 决定。 */
@@ -91,21 +92,15 @@ export const ToolLimitSetting = () => {
         </div>
         <div className={settingStyles.description}>{t('toolRoundDescription')}</div>
       </div>
-      <div className={`${settingStyles.cell} ${styles.rangeCell}`}>
-        <div className={styles.rangeLabel}>
-          <span className={settingStyles.label}>{t('toolRoundLimit')}</span>
-          <b>{rounds}</b>
-        </div>
-        <input
-          aria-label={t('toolRoundLimit')}
-          type="range"
-          min={MIN_ROUNDS}
-          max={MAX_ROUNDS}
-          step={1}
-          value={rounds}
-          onChange={(event) => update(Number(event.target.value))}
-        />
-      </div>
+      <SettingSlider
+        label={t('toolRoundLimit')}
+        value={rounds}
+        min={MIN_ROUNDS}
+        max={MAX_ROUNDS}
+        step={1}
+        display={String(rounds)}
+        onChange={update}
+      />
       <div className={`${settingStyles.cell} ${styles.status}`} role="status" aria-live="polite">
         {status}
       </div>

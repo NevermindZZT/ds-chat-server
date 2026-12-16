@@ -6,6 +6,7 @@ import { Select } from '../base/Select.js'
 import { showToast } from '../base/toastState.js'
 import styles from './Settings.module.css'
 import local from './SearchSetting.module.css'
+import { SettingSwitch } from './SettingSwitch.js'
 
 type Backend = 'auto' | 'deepseek' | 'tavily'
 type Depth = 'basic' | 'advanced'
@@ -296,32 +297,31 @@ export const SearchSetting = () => {
       ) : null}
 
       {backend !== 'deepseek' ? (
-        <div className={styles.cell}>
-          <div className={styles.row}>
-            <div className={styles.text}>
-              <div className={styles.label}>{t('searchDepth')}</div>
-              <div className={styles.description}>{t('searchDepthHint')}</div>
+        <>
+          <div className={styles.cell}>
+            <div className={styles.row}>
+              <div className={styles.text}>
+                <div className={styles.label}>{t('searchDepth')}</div>
+                <div className={styles.description}>{t('searchDepthHint')}</div>
+              </div>
+              <Select
+                ariaLabel={t('searchDepth')}
+                value={depth}
+                options={[
+                  { value: 'basic', label: t('searchDepthBasic') },
+                  { value: 'advanced', label: t('searchDepthAdvanced') },
+                ]}
+                onChange={(value) => setDepth(value as Depth)}
+              />
             </div>
-            <Select
-              ariaLabel={t('searchDepth')}
-              value={depth}
-              options={[
-                { value: 'basic', label: t('searchDepthBasic') },
-                { value: 'advanced', label: t('searchDepthAdvanced') },
-              ]}
-              onChange={(value) => setDepth(value as Depth)}
-            />
           </div>
-          <label className={local.toggle}>
-            <input
-              type="checkbox"
-              checked={chinesePriority}
-              onChange={(event) => setChinesePriority(event.target.checked)}
-            />
-            {t('searchChinesePriority')}
-          </label>
-          <div className={styles.description}>{t('searchChinesePriorityHint')}</div>
-        </div>
+          <SettingSwitch
+            label={t('searchChinesePriority')}
+            description={t('searchChinesePriorityHint')}
+            checked={chinesePriority}
+            onChange={setChinesePriority}
+          />
+        </>
       ) : null}
 
       <div className={styles.cell}>

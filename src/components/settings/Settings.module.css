@@ -1,7 +1,7 @@
 .dialog {
-  --modal-header-gap: 7px;
-  width: 760px;
-  height: 500px;
+  --modal-header-gap: 10px;
+  width: min(980px, calc(100vw - 64px));
+  height: min(720px, calc(100vh - 48px));
   max-height: calc(100vh - 32px);
   padding: 19px 24px 22px;
 }

@@ -3,6 +3,7 @@ import { zipSync } from 'fflate'
 import { useTranslate } from '../../i18n/index.js'
 import { Button } from '../base/Button.js'
 import { Select } from '../base/Select.js'
+import { Switch } from '../base/Switch.js'
 import styles from './ExtensionsSetting.module.css'
 
 type Section = 'mcp' | 'skills' | 'dsh'
@@ -255,15 +256,12 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
                   <strong>{server.name}</strong>
                   <span>{addressOf(server) || server.transport}</span>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={server.enabled}
+                <Switch
+                  checked={server.enabled}
+                  onChange={() => void toggleServer(server)}
                   disabled={busy}
-                  onClick={() => void toggleServer(server)}
-                >
-                  {server.enabled ? t('on') : t('off')}
-                </button>
+                  label={server.name}
+                />
                 <Button
                   variant="outlined"
                   size="s"

@@ -7,6 +7,7 @@ import { Button } from '../base/Button.js'
 import { IconButton } from '../base/IconButton.js'
 import { Modal } from '../base/Modal.js'
 import { Select } from '../base/Select.js'
+import { Switch } from '../base/Switch.js'
 import { IconChevronDownOutline14, IconTrashOutline16 } from '../base/icons.js'
 import { showToast } from '../base/toastState.js'
 import styles from './ProvidersSetting.module.css'
@@ -624,17 +625,17 @@ const ProviderDialog = ({
             onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
           />
         </label>
-        <label className={styles.checkbox}>
-          <input
-            type="checkbox"
+        <div className={styles.switchRow}>
+          <div className={styles.switchText}>
+            <span className={styles.switchLabel}>{t('providerAllowPrivate')}</span>
+            <span className={styles.hint}>{t('providerAllowPrivateHint')}</span>
+          </div>
+          <Switch
             checked={draft.allowPrivateNetwork}
-            onChange={(event) =>
-              setDraft({ ...draft, allowPrivateNetwork: event.target.checked })
-            }
+            onChange={(allowPrivateNetwork) => setDraft({ ...draft, allowPrivateNetwork })}
+            label={t('providerAllowPrivate')}
           />
-          {t('providerAllowPrivate')}
-          <span className={styles.hint}>{t('providerAllowPrivateHint')}</span>
-        </label>
+        </div>
 
         <div className={styles.modelsHeader}>
           <span>
@@ -843,40 +844,40 @@ const ProviderDialog = ({
                 </label>
               </div>
               <div className={styles.modelFlags}>
-                <label className={styles.checkbox}>
-                  <input
-                    type="checkbox"
+                <div className={styles.flagRow}>
+                  <span>{t('providerVision')}</span>
+                  <Switch
                     checked={model.vision}
-                    onChange={(event) => updateModel(index, { vision: event.target.checked })}
+                    onChange={(vision) => updateModel(index, { vision })}
+                    label={t('providerVision')}
                   />
-                  {t('providerVision')}
-                </label>
-                <label className={styles.checkbox}>
-                  <input
-                    type="checkbox"
+                </div>
+                <div className={styles.flagRow}>
+                  <span>{t('providerDocuments')}</span>
+                  <Switch
                     checked={model.documents}
+                    onChange={(documents) => updateModel(index, { documents })}
                     disabled={draft.kind === 'openai-chat'}
-                    onChange={(event) => updateModel(index, { documents: event.target.checked })}
+                    label={t('providerDocuments')}
                   />
-                  {t('providerDocuments')}
-                </label>
-                <label className={styles.checkbox}>
-                  <input
-                    type="checkbox"
+                </div>
+                <div className={styles.flagRow}>
+                  <span>{t('providerThinking')}</span>
+                  <Switch
                     checked={model.thinking}
-                    onChange={(event) => updateModel(index, { thinking: event.target.checked })}
+                    onChange={(thinking) => updateModel(index, { thinking })}
+                    label={t('providerThinking')}
                   />
-                  {t('providerThinking')}
-                </label>
-                <label className={styles.checkbox}>
-                  <input
-                    type="checkbox"
+                </div>
+                <div className={styles.flagRow}>
+                  <span>{t('providerPrefix')}</span>
+                  <Switch
                     checked={model.prefix}
+                    onChange={(prefix) => updateModel(index, { prefix })}
                     disabled={draft.kind !== 'anthropic'}
-                    onChange={(event) => updateModel(index, { prefix: event.target.checked })}
+                    label={t('providerPrefix')}
                   />
-                  {t('providerPrefix')}
-                </label>
+                </div>
                 <label className={styles.inlineField}>
                   {t('providerSearch')}
                   <Select
