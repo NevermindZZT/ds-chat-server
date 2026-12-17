@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { loadUserPreferences, setApiKey, setGenuiAvailable } from '../../services/settings.js'
 import { setBrowserToken } from '../../services/browserToken.js'
+import { BrandLoading } from '../base/BrandLoading.js'
 import { WhaleMark } from '../base/WhaleMark.js'
 import styles from './AuthGate.module.css'
 
@@ -181,21 +182,10 @@ export const AuthGate = ({ children }: { children: ReactNode }) => {
   // 连接阶段是整页加载动画：与首屏骨架用同一只鲸鱼，进入登录表单前不间断。
   if (phase === 'loading') {
     return (
-      <main className={styles.page}>
-        <div className={styles.loadingScreen} role="status" aria-live="polite">
-          <span className={styles.loadingMark}>
-            <span className={styles.markGlow} aria-hidden="true" />
-            <WhaleMark size={140} animated decorative />
-          </span>
-          <p className={styles.loadingTitle}>{text('DeepSeek Chat', 'DeepSeek Chat')}</p>
-          <p className={styles.loadingText}>{text('正在连接服务…', 'Connecting to the server…')}</p>
-          <span className={styles.loadingDots} aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-        </div>
-      </main>
+      <BrandLoading
+        fullscreen
+        message={text('正在连接服务…', 'Connecting to the server…')}
+      />
     )
   }
   const subtitle =

@@ -22,7 +22,7 @@ import { showToast } from '../components/base/toastState.js'
 import { onUploadNotice } from '../services/attachments.js'
 import { loadModels } from '../services/models.js'
 import { Button } from '../components/base/Button.js'
-import { WhaleMark } from '../components/base/WhaleMark.js'
+import { BrandLoading } from '../components/base/BrandLoading.js'
 import { stopReadAloud } from '../services/speech/readAloud.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
 import { closeMobileSider } from '../components/sider/mobileSiderState.js'
@@ -105,6 +105,12 @@ const ChatApp = () => {
     return () => window.removeEventListener('message', onRequest)
   }, [activeId])
 
+  // 初始加载与登录前连接阶段使用同一全屏品牌画面，进入应用时不会突然换成小图标。
+  if (!ready && !initError) {
+    return <BrandLoading fullscreen message={t('sessionLoading')} />
+  }
+  const loadError = !ready ? initError : sessionLoadError
+
   return (
     <>
       <div ref={frameRef} className={styles.frame}>
@@ -126,18 +132,11 @@ const ChatApp = () => {
           <div className={styles.content}>
             {siderCollapsed ? <CollapsedSider /> : null}
             {!ready || (activeId !== null && !session) ? (
-              <div className={styles.loadingView}>
-                {isMobile ? <MobileHeader /> : null}
-                <div className={styles.loadingState} role="status" aria-live="polite">
-                  {(!ready ? initError : sessionLoadError) ? null : (
-                    <WhaleMark size={72} animated decorative />
-                  )}
-                  <span>
-                    {(!ready ? initError : sessionLoadError)
-                      ? t(!ready ? 'sessionListLoadFailed' : 'sessionLoadFailed')
-                      : t('sessionLoading')}
-                  </span>
-                  {(!ready ? initError : sessionLoadError) ? (
+              loadError ? (
+                <div className={styles.loadingView}>
+                  {isMobile ? <MobileHeader /> : null}
+                  <div className={styles.loadingState} role="status" aria-live="polite">
+                    <span>{t(!ready ? 'sessionListLoadFailed' : 'sessionLoadFailed')}</span>
                     <Button
                       variant="outlined"
                       size="m"
@@ -151,9 +150,14 @@ const ChatApp = () => {
                     >
                       {t('retry')}
                     </Button>
-                  ) : null}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className={styles.loadingView}>
+                  {isMobile ? <MobileHeader /> : null}
+                  <BrandLoading message={t('sessionLoading')} />
+                </div>
+              )
             ) : session ? (
               <SessionView
                 session={session}

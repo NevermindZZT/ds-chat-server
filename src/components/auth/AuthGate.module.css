@@ -20,82 +20,6 @@
   font-family: var(--dsw-font-family, system-ui, sans-serif);
 }
 
-.loadingScreen {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  margin: auto 0;
-  padding: 24px;
-  text-align: center;
-}
-
-.loadingMark {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 150px;
-}
-
-.loadingTitle {
-  margin: 0;
-  font-size: 19px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.loadingText {
-  margin: 0;
-  color: var(--dsw-alias-label-tertiary, #65676b);
-  font-size: 13px;
-  background: linear-gradient(
-    90deg,
-    var(--dsw-alias-label-tertiary, #65676b) 0%,
-    var(--dsw-alias-label-secondary, #4a4d52) 50%,
-    var(--dsw-alias-label-tertiary, #65676b) 100%
-  );
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: subtitle-sheen 1.8s linear infinite;
-}
-
-.loadingDots {
-  display: flex;
-  gap: 5px;
-  margin-top: 10px;
-}
-
-.loadingDots i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--dsw-alias-label-tertiary, #65676b);
-  animation: loading-dot 1.2s var(--ds-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
-}
-
-.loadingDots i:nth-child(2) {
-  animation-delay: 0.15s;
-}
-
-.loadingDots i:nth-child(3) {
-  animation-delay: 0.3s;
-}
-
-@keyframes loading-dot {
-  0%,
-  100% {
-    opacity: 0.25;
-    transform: translateY(0);
-  }
-
-  40% {
-    opacity: 1;
-    transform: translateY(-3px);
-  }
-}
-
 .card {
   box-sizing: border-box;
   flex-shrink: 0;
@@ -235,12 +159,6 @@
   }
 }
 
-@keyframes subtitle-sheen {
-  to {
-    background-position: -220% 0;
-  }
-}
-
 @media (max-width: 480px) {
   .page {
     padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
@@ -257,16 +175,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .card,
-  .loadingText,
-  .loadingDots i {
+  .card {
     animation: none;
-  }
-
-  .loadingText {
-    color: var(--dsw-alias-label-tertiary, #65676b);
-    background: none;
-    -webkit-text-fill-color: currentcolor;
   }
 }
 
