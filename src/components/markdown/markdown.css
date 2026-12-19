@@ -150,12 +150,12 @@
   padding-left: 14px;
 }
 
-.ds-markdown table {
+.ds-markdown .markdown-table-wrapper > table {
   border-collapse: collapse;
   width: max-content;
   max-width: max-content;
 }
-.ds-markdown th {
+.ds-markdown .markdown-table-wrapper th {
   text-align: start;
   padding: 10px 16px;
   border-bottom: 1px solid var(--dsw-alias-border-l3);
@@ -165,10 +165,10 @@
   max-width: min(30vw, 320px);
   min-width: 100px;
 }
-.ds-markdown th:first-child {
+.ds-markdown .markdown-table-wrapper th:first-child {
   padding-left: 0;
 }
-.ds-markdown td {
+.ds-markdown .markdown-table-wrapper td {
   padding: 10px 16px;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
   font: var(--dsw-font-markdown-table);
@@ -176,10 +176,10 @@
   max-width: min(30vw, 320px);
   min-width: 100px;
 }
-.ds-markdown td:first-child {
+.ds-markdown .markdown-table-wrapper td:first-child {
   padding-left: 0;
 }
-.ds-markdown td:last-child {
+.ds-markdown .markdown-table-wrapper td:last-child {
   padding-right: 0;
 }
 
@@ -214,10 +214,8 @@
   }
 }
 
-.ds-markdown {
-  table code {
-    font-size: 13px;
-  }
+.ds-markdown .markdown-table-wrapper code {
+  font-size: 13px;
 }
 
 .ds-markdown-math.katex-display {
