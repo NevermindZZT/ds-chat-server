@@ -208,7 +208,7 @@
 }
 
 .drawer {
-  position: absolute;
+  position: fixed;
   top: 0;
   bottom: 0;
   left: 0;
@@ -216,7 +216,7 @@
 }
 
 .drawerMask {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 799;
 }
@@ -224,6 +224,10 @@
 .mobile {
   width: 300px;
   max-width: calc(100vw - 48px);
+  /* 抽屉与遮罩铺满沉浸式状态栏区域，侧栏内容让出顶部和左右安全区。 */
+  padding-top: calc(6px + env(safe-area-inset-top, 0px));
+  padding-left: calc(12px + env(safe-area-inset-left, 0px));
+  padding-right: calc(12px + env(safe-area-inset-right, 0px));
 
   .listWrap {
     margin-top: 16px;
@@ -237,7 +241,7 @@
 
   .bottom {
     height: auto;
-    padding: 12px 0;
+    padding: 12px 0 calc(12px + env(safe-area-inset-bottom, 0px));
   }
 
   .settings {
