@@ -49,6 +49,55 @@
   );
 }
 
+/* DSH 风格回到底部按钮：输入框上方右侧悬浮圆钮，离开底部时出现。 */
+.toBottom {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 16px);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 100px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-layer-2));
+  box-shadow:
+    0 0 0 0.5px var(--dsw-alias-border-l3),
+    0 3px 8px 0 rgba(0, 0, 0, 0.03),
+    0 0 16px 0 rgba(0, 0, 0, 0.02);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+
+.toBottom svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+@media (hover: hover) {
+  .toBottom:hover {
+    background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-interactive-bg-hover));
+  }
+}
+
+.toBottom:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toBottom {
+    transition: none;
+  }
+}
+
 @media not all and (min-width: 768px) {
   .inputContainer {
     position: relative;

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import {
   buildMessageVersions,
@@ -33,21 +42,36 @@ import styles from './MessageList.module.css'
 const STICKY_THRESHOLD = 40
 const EMPTY_VERSIONS: MessageVersions = { ids: [], index: -1 }
 
-export const MessageList = ({
-  session,
-  streaming,
-  footer,
-}: {
-  session: Session
-  streaming: boolean
-  footer: React.ReactNode
-}) => {
+export type MessageListHandle = {
+  /** 一键回到底部，并恢复对流式内容的跟随。 */
+  scrollToBottom: () => void
+}
+
+export const MessageList = forwardRef<
+  MessageListHandle,
+  {
+    session: Session
+    streaming: boolean
+    footer: React.ReactNode
+    /** 跟随底部状态变化：上滑离开底部时为 false，回到底部或切换会话时为 true。 */
+    onFollowingChange?: (following: boolean) => void
+  }
+>(function MessageList({ session, streaming, footer, onFollowingChange }, ref) {
   const isMobile = useIsMobile()
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const stickyRef = useRef(true)
   const scrollTopRef = useRef(0)
   const restoreScrollRef = useRef<{ messageId: string; top: number } | null>(null)
+  const onFollowingChangeRef = useRef(onFollowingChange)
+  onFollowingChangeRef.current = onFollowingChange
+  const applyFollowing = useCallback((value: boolean) => {
+    if (stickyRef.current === value) {
+      return
+    }
+    stickyRef.current = value
+    onFollowingChangeRef.current?.(value)
+  }, [])
   const messages = getVisibleMessages(session)
   const [previousVersions, setPreviousVersions] = useState(() =>
     buildMessageVersions(session, new Map())
@@ -67,6 +91,19 @@ export const MessageList = ({
       scrollTopRef.current = el.scrollTop
     }
   }, [])
+
+  const returnToBottom = useCallback(() => {
+    stickyRef.current = true
+    onFollowingChangeRef.current?.(true)
+    const el = scrollRef.current
+    if (!el) {
+      return
+    }
+    el.scrollTop = el.scrollHeight
+    scrollTopRef.current = el.scrollTop
+  }, [])
+
+  useImperativeHandle(ref, () => ({ scrollToBottom: returnToBottom }), [returnToBottom])
 
   // 内容、键盘和输入框高度变化时，继续遵循当前跟随状态。
   useLayoutEffect(() => {
@@ -93,11 +130,14 @@ export const MessageList = ({
         scroll.scrollTop += switcher.getBoundingClientRect().top - anchor.top
       }
       restoreScrollRef.current = null
+      const nearBottom =
+        scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < STICKY_THRESHOLD
+      applyFollowing(nearBottom)
       return
     }
-    stickyRef.current = true
+    applyFollowing(true)
     scrollToBottom()
-  }, [session.id, lastMessageId, scrollToBottom])
+  }, [session.id, lastMessageId, scrollToBottom, applyFollowing])
 
   useEffect(closeSearchPanel, [session.id, lastMessageId])
 
@@ -107,11 +147,11 @@ export const MessageList = ({
         return
       }
       restoreScrollRef.current = { messageId, top: anchorTop }
-      stickyRef.current = false
+      applyFollowing(false)
       closeSearchPanel()
       selectMessageVersion(session.id, messageId)
     },
-    [session.id, streaming]
+    [session.id, streaming, applyFollowing]
   )
 
   // 跨移动端断点时切换滚动层，并保持输入框及当前阅读位置。
@@ -129,15 +169,15 @@ export const MessageList = ({
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICKY_THRESHOLD
       // 仅在用户向上滚动时停止跟随底部，布局或内容增高时保持跟随状态。
       if (nearBottom) {
-        stickyRef.current = true
+        applyFollowing(true)
       } else if (el.scrollTop < scrollTopRef.current) {
-        stickyRef.current = false
+        applyFollowing(false)
       }
       scrollTopRef.current = el.scrollTop
     }
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
-  }, [isMobile, scrollToBottom])
+  }, [isMobile, scrollToBottom, applyFollowing])
 
   const lastIndex = messages.length - 1
   const uploadRetryId = getUploadRetryId(messages, streaming)
@@ -178,4 +218,4 @@ export const MessageList = ({
       </div>
     </ScrollToBottomContext.Provider>
   )
-}
+})

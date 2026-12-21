@@ -1,9 +1,11 @@
 import clsx from 'clsx'
+import { useRef, useState } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import type { Session } from '../../services/chat/types.js'
+import { IconChevronDownOutline14 } from '../base/icons.js'
 import { ChatInput } from '../chatInput/ChatInput.js'
-import { MessageList } from '../messages/MessageList.js'
+import { MessageList, type MessageListHandle } from '../messages/MessageList.js'
 import { SessionMetrics } from './SessionMetrics.js'
 import { MobileHeader } from './MobileHeader.js'
 import styles from './SessionView.module.css'
@@ -20,6 +22,8 @@ export const SessionView = ({
 }) => {
   const t = useTranslate()
   const isMobile = useIsMobile()
+  const messageListRef = useRef<MessageListHandle>(null)
+  const [following, setFollowing] = useState(true)
   const title = session.title || t('untitledChat')
   return (
     <div className={styles.view}>
@@ -33,12 +37,24 @@ export const SessionView = ({
         </div>
       )}
       <MessageList
+        ref={messageListRef}
         session={session}
         streaming={streaming}
+        onFollowingChange={setFollowing}
         footer={
           <div className={styles.inputContainer}>
             <ChatInput sessionId={session.id} />
             <SessionMetrics session={session} streaming={streaming} />
+            {!following ? (
+              <button
+                type="button"
+                className={styles.toBottom}
+                aria-label={t('scrollToBottom')}
+                onClick={() => messageListRef.current?.scrollToBottom()}
+              >
+                <IconChevronDownOutline14 />
+              </button>
+            ) : null}
           </div>
         }
       />

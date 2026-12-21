@@ -310,6 +310,7 @@ export const zh = {
   ttsUnavailable: '这条回答暂时无法朗读',
   ttsFailed: '朗读失败，请稍后再试',
   retry: '重试',
+  scrollToBottom: '回到底部',
   latestReminderLanguage: '中文',
   settingsLocaleZhCN: '简体中文',
   settingsLocaleEnUS: 'English',

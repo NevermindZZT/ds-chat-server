@@ -325,6 +325,7 @@ export const en = {
   ttsUnavailable: 'This answer cannot be read aloud right now',
   ttsFailed: 'Failed to read aloud. Please try again later.',
   retry: 'Retry',
+  scrollToBottom: 'Back to bottom',
   latestReminderLanguage: 'English',
   settingsLocaleZhCN: 'Simplified Chinese',
   settingsLocaleEnUS: 'English',
