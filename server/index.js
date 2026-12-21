@@ -85,6 +85,7 @@ import {
   login,
   publicUser,
   redeemPairCode,
+  revokeBrowserToken,
   setDeepSeekApiKey,
 } from './security.js'
 import {
@@ -296,6 +297,9 @@ app.get('/api/v1/auth/me', async (request) => {
 })
 
 app.post('/api/v1/auth/logout', async (request, reply) => {
+  if (request.chatUser.tokenAuth) {
+    await revokeBrowserToken(request.chatUser.id, request.chatUser.tokenHash)
+  }
   reply.header('set-cookie', clearSessionCookie(cookieSecurity(request)))
   return { ok: true }
 })

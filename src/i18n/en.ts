@@ -438,6 +438,13 @@ export const en = {
   accountSave: 'Save changes',
   accountUpdated: 'Account updated.',
   accountUpdateFailed: 'Account update failed: {message}',
+  sessionStatus: 'Session',
+  signOut: 'Sign out',
+  signingOut: 'Signing out…',
+  signOutDescription: 'Signing out requires signing in again. Your chats stay on the server.',
+  signOutConfirmDescription:
+    'Sign out of this account? Any response still being generated will stop; your chats will not be lost.',
+  signOutFailed: 'Sign out failed: {message}',
   usernameHint: '3–64 letters, numbers, dots, underscores, or hyphens.',
   adminUsernameFixed:
     'The administrator username is set by ADMIN_USERNAME at deployment and cannot be changed.',

@@ -247,6 +247,18 @@ export async function issueBrowserToken(
   return { token, expiresAt: new Date(expiresAt).toISOString() }
 }
 
+/** 撤销本次登录使用的浏览器 Bearer token，避免退出后仍能凭旧 token 访问接口。 */
+export async function revokeBrowserToken(userId, tokenHash) {
+  if (!userId || !tokenHash) {
+    return 0
+  }
+  const { rowCount } = await pool.query(
+    'DELETE FROM api_tokens WHERE user_id=$1 AND token_hash=$2',
+    [userId, tokenHash]
+  )
+  return rowCount
+}
+
 export function issuePairCode(userId) {
   const code = randomBytes(18).toString('base64url')
   const expiresAt = Date.now() + 5 * 60_000

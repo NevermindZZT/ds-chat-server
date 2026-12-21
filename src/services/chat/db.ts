@@ -165,6 +165,22 @@ export const loadSessionSummaries = async (): Promise<SessionSummary[]> => {
 export const loadLocalSession = async (id: string): Promise<Session | undefined> =>
   (await getDB()).get('sessions', id)
 
+/** 仅清空本浏览器的会话与附件缓存；不请求服务器。退出登录时避免下一个账号继承上一个账号的数据。 */
+export const clearLocalHistory = async (): Promise<void> => {
+  const tx = (await getDB()).transaction(
+    ['sessions', 'sessionSummaries', 'files', 'sessionsStaging', 'filesStaging'],
+    'readwrite'
+  )
+  await Promise.all([
+    tx.objectStore('sessions').clear(),
+    tx.objectStore('sessionSummaries').clear(),
+    tx.objectStore('files').clear(),
+    tx.objectStore('sessionsStaging').clear(),
+    tx.objectStore('filesStaging').clear(),
+    tx.done,
+  ])
+}
+
 /**
  * 读取会话本体，带 revision 时发条件请求。
  * 304 直接复用 IndexedDB；200 把新 revision 写回摘要，供下次校验。

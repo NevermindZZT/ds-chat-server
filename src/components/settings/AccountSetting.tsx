@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '../base/Button.js'
+import { Modal } from '../base/Modal.js'
 import { showToast } from '../base/toastState.js'
 import { useTranslate } from '../../i18n/index.js'
+import { signOut } from '../../services/auth.js'
 import { UserManagement } from './UserManagement.js'
 import styles from './AccountSetting.module.css'
 
@@ -18,6 +20,9 @@ export const AccountSetting = () => {
   const [newPassword, setNewPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [signOutOpen, setSignOutOpen] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -77,6 +82,24 @@ export const AccountSetting = () => {
     }
   }
 
+  const confirmSignOut = async () => {
+    if (signingOut) {
+      return
+    }
+    setSigningOut(true)
+    setSignOutError('')
+    try {
+      await signOut()
+    } catch (reason) {
+      setSignOutError(
+        t('signOutFailed', {
+          message: reason instanceof Error ? reason.message : String(reason),
+        })
+      )
+      setSigningOut(false)
+    }
+  }
+
   return (
     <section className={styles.root}>
       <div className={styles.heading}>
@@ -131,7 +154,56 @@ export const AccountSetting = () => {
           </Button>
         </div>
       </form>
+      <div className={styles.session}>
+        <div className={styles.sessionText}>
+          <div className={styles.sessionTitle}>{t('sessionStatus')}</div>
+          <p className={styles.sessionDescription}>{t('signOutDescription')}</p>
+        </div>
+        <Button
+          variant="outlined"
+          size="m"
+          disabled={busy}
+          onClick={() => {
+            setSignOutError('')
+            setSignOutOpen(true)
+          }}
+        >
+          {t('signOut')}
+        </Button>
+      </div>
       {role === 'admin' ? <UserManagement /> : null}
+      {signOutOpen ? (
+        <Modal
+          title={t('signOut')}
+          onClose={() => {
+            if (!signingOut) {
+              setSignOutOpen(false)
+            }
+          }}
+          footer={
+            <>
+              <Button
+                variant="outlined"
+                autoFocus
+                disabled={signingOut}
+                onClick={() => setSignOutOpen(false)}
+              >
+                {t('cancel')}
+              </Button>
+              <Button disabled={signingOut} onClick={() => void confirmSignOut()}>
+                {signingOut ? t('signingOut') : t('signOut')}
+              </Button>
+            </>
+          }
+        >
+          <p className={styles.confirmDescription}>{t('signOutConfirmDescription')}</p>
+          {signOutError ? (
+            <p className={styles.error} role="alert">
+              {signOutError}
+            </p>
+          ) : null}
+        </Modal>
+      ) : null}
     </section>
   )
 }
