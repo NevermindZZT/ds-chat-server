@@ -1,6 +1,6 @@
 # DeepSeek Chat
 
-[![Version](https://img.shields.io/badge/version-0.4.2-blue)](https://github.com/NevermindZZT/ds-chat-server/releases)
+[![Version](https://img.shields.io/badge/version-0.5.0-blue)](https://github.com/NevermindZZT/ds-chat-server/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Docker Pulls](https://img.shields.io/docker/pulls/nevermindzzt/ds-chat-server)](https://hub.docker.com/r/nevermindzzt/ds-chat-server)
 [![npm](https://img.shields.io/npm/v/@nevermindzzt/dsh-chat-server)](https://www.npmjs.com/package/@nevermindzzt/dsh-chat-server)
@@ -38,7 +38,7 @@ docker compose -f compose.hub.yaml pull
 docker compose -f compose.hub.yaml up -d
 ```
 
-`CHAT_SERVER_IMAGE_TAG` 用于选择镜像标签（默认 `0.4.2`，可设为 `latest` 使用最新发布版本）。在 **设置 → 数据管理** 配置 DeepSeek API Key，或设置 `DEEPSEEK_API_KEY` 环境变量，用于 DeepSeek 内置模型、语音输入和朗读；只使用自定义模型供应商时不需要 DeepSeek Key。自定义模型的搜索还可以在 **设置 → 数据管理 → 联网搜索** 配置 Tavily Key，或设置 `TAVILY_API_KEY` 环境变量。用户输入的 API Key 会加密后保存在服务端。SQLite 数据库、上传原件、Skills 和自动生成的加密密钥都保存在持久化 `chat_data` 卷（容器内 `/data`）。
+`CHAT_SERVER_IMAGE_TAG` 用于选择镜像标签（默认 `0.5.0`，可设为 `latest` 使用最新发布版本）。在 **设置 → 数据管理** 配置 DeepSeek API Key，或设置 `DEEPSEEK_API_KEY` 环境变量，用于 DeepSeek 内置模型、语音输入和朗读；只使用自定义模型供应商时不需要 DeepSeek Key。自定义模型的搜索还可以在 **设置 → 数据管理 → 联网搜索** 配置 Tavily Key，或设置 `TAVILY_API_KEY` 环境变量。用户输入的 API Key 会加密后保存在服务端。SQLite 数据库、上传原件、Skills 和自动生成的加密密钥都保存在持久化 `chat_data` 卷（容器内 `/data`）。
 
 运行时镜像基于 Alpine，包含已构建的网站、单文件服务端 bundle（`dist-server/server.mjs`）、`dist-server/ocr` 下的 OCR worker、WASM 核心与中英文 best_int 语言包，以及 `better-sqlite3` 原生文件；不包含构建工具、pnpm、DSH 插件工作区或其余 `node_modules`。启动时入口脚本会修正数据目录（包括旧版 root 归属的数据卷或 bind mount）的所有者，然后以非 root 的 `node` 用户运行服务。`docker images` 显示的是未压缩层大小，主要由 Node.js 二进制、OCR 资源和打包后的服务端代码构成。如果白名单中的 stdio MCP Server 需要 pnpm 或镜像内没有的其他可执行程序，请基于发布镜像构建自定义镜像并安装所需工具。
 
@@ -127,7 +127,7 @@ dsh plugin --profile web add @nevermindzzt/dsh-chat-server
 
 ```sh
 dsh plugin --profile web add @nevermindzzt/dsh-chat-server --registry=https://registry.npmjs.org
-dsh plugin --profile web add https://registry.npmjs.org/@nevermindzzt/dsh-chat-server/-/dsh-chat-server-0.4.2.tgz
+dsh plugin --profile web add https://registry.npmjs.org/@nevermindzzt/dsh-chat-server/-/dsh-chat-server-0.5.0.tgz
 ```
 
 如果之前安装过旧的 `@local/dsh-chat-server`，请先禁用并移除，否则会出现两个 **Chat** 条目：
@@ -157,8 +157,8 @@ dsh plugin --profile web remove @local/dsh-chat-server
 首次发布前需配置仓库 Secrets：`DOCKERHUB_USERNAME`（`NevermindZZT`）、`DOCKERHUB_TOKEN`（Docker Hub Access Token）、`NPM_TOKEN`（可发布 `@nevermindzzt` scope 的 npm Automation Token），并确保 Docker Hub 仓库和 npm scope 已创建。
 
 ```sh
-git tag v0.4.2
-git push origin v0.4.2
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 ## 许可证
