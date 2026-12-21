@@ -1,13 +1,15 @@
 import { create } from 'zustand'
 import type { ChatModel, ReasoningEffort } from './api/types.js'
 import type { TranslationKey } from '../i18n/index.js'
+import {
+  DOCUMENT_MODES,
+  isDocumentMode,
+  type DocumentMode,
+} from '../../shared/document-modes.js'
+
+export { DOCUMENT_MODES, type DocumentMode }
 
 export type ModelSearchMode = 'server' | 'client' | 'none'
-
-/** 文档处理方式：auto 原生优先再文本/图片，text 只提取文本，images 页面图片，retrieval 长文档检索，none 禁用。 */
-export type DocumentMode = 'auto' | 'text' | 'images' | 'retrieval' | 'none'
-
-export const DOCUMENT_MODES: DocumentMode[] = ['auto', 'text', 'images', 'retrieval', 'none']
 
 /** 模型目录；服务端 `/api/v1/models` 为准，请求失败时回落到内置 DeepSeek。 */
 export type ModelInfo = {
@@ -116,8 +118,7 @@ let pending: Promise<void> | null = null
 const readSearch = (value: unknown): ModelSearchMode =>
   value === 'server' || value === 'client' || value === 'none' ? value : 'none'
 
-const readDocumentMode = (value: unknown): DocumentMode =>
-  DOCUMENT_MODES.includes(value as DocumentMode) ? (value as DocumentMode) : 'auto'
+const readDocumentMode = (value: unknown): DocumentMode => (isDocumentMode(value) ? value : 'auto')
 
 const readModel = (value: unknown): ModelInfo | null => {
   if (typeof value !== 'object' || value === null) {

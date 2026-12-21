@@ -4,6 +4,7 @@ import { DEFAULT_MODEL, contextWindowFor } from './models.js'
 import { createAdapter } from './adapters/index.js'
 import { loadAttachment, resolveModelConfig } from './providers.js'
 import { decryptSecret } from './security.js'
+import { estimateTokens } from './token-estimate.js'
 
 export const DEFAULT_COMPACTION_SETTINGS = Object.freeze({
   autoEnabled: true,
@@ -34,8 +35,6 @@ export async function readCompactionSettings(userId) {
 
 const clamp = (value, minimum, maximum, fallback) =>
   Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback
-
-export const estimateTokens = (value) => Math.max(1, Math.ceil(JSON.stringify(value).length / 3.7))
 
 export function visibleBranch(session) {
   const messages = session?.messages ?? []

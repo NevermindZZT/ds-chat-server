@@ -10,7 +10,7 @@ const resolveOcrAssets = () => {
   const candidates = [
     process.env.OCR_DIR,
     path.join(MODULE_DIR, 'ocr'),
-    path.join(MODULE_DIR, '..', 'dist-server', 'ocr'),
+    path.join(MODULE_DIR, '..', '..', '..', 'dist-server', 'ocr'),
   ].filter(Boolean)
   for (const directory of candidates) {
     const workerPath = path.join(directory, 'worker.cjs')

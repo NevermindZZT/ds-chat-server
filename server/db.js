@@ -124,12 +124,13 @@ export async function initializeDatabase() {
       media_type TEXT NOT NULL DEFAULT 'application/octet-stream',
       byte_size INTEGER NOT NULL,
       storage_key TEXT NOT NULL,
+      content_hash TEXT,
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
       PRIMARY KEY (user_id, attachment_id)
     );
-    CREATE TABLE IF NOT EXISTS attachment_extractions (
+    CREATE TABLE IF NOT EXISTS document_extractions (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      attachment_id TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
       parser_version INTEGER NOT NULL,
       filename TEXT NOT NULL DEFAULT '',
       media_type TEXT NOT NULL DEFAULT '',
@@ -137,7 +138,7 @@ export async function initializeDatabase() {
       meta TEXT NOT NULL,
       char_count INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-      PRIMARY KEY (user_id, attachment_id, parser_version)
+      PRIMARY KEY (user_id, content_hash, parser_version)
     );
     CREATE TABLE IF NOT EXISTS generations (
       id TEXT PRIMARY KEY,
@@ -217,6 +218,15 @@ export async function initializeDatabase() {
   if (!userColumns.some((column) => column.name === 'disabled')) {
     mainDatabase.exec('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
   }
+  const attachmentColumns = mainDatabase.pragma('table_info(attachments)')
+  if (!attachmentColumns.some((column) => column.name === 'content_hash')) {
+    mainDatabase.exec('ALTER TABLE attachments ADD COLUMN content_hash TEXT')
+  }
+  mainDatabase.exec(
+    'CREATE INDEX IF NOT EXISTS attachments_content_hash_idx ON attachments(user_id, content_hash)'
+  )
+  // 旧版按附件 ID 保存的解析缓存已由内容寻址缓存替代。
+  mainDatabase.exec('DROP TABLE IF EXISTS attachment_extractions')
   await ensureAdminAccount()
 }
 

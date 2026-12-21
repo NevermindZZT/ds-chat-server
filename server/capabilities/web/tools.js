@@ -1,4 +1,4 @@
-import { MAX_PAGE_CHARS, MAX_SNIPPET_CHARS, truncate } from './search/common.js'
+import { MAX_PAGE_CHARS, MAX_SNIPPET_CHARS, truncate } from '../../search/common.js'
 
 /**
  * 第三方模型的内置联网工具：由服务端执行搜索后端的 Search / Extract，

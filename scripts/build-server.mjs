@@ -51,7 +51,7 @@ if (result.errors.length > 0) {
 } else {
   await build({
     absWorkingDir: root,
-    entryPoints: [path.join(root, 'server/ocr-worker.cjs')],
+    entryPoints: [path.join(root, 'server/capabilities/documents/ocr-worker.cjs')],
     outfile: path.join(ocrOutdir, 'worker.cjs'),
     bundle: true,
     platform: 'node',

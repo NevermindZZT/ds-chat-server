@@ -975,7 +975,7 @@ async function writeToolActivityBlocks({
           {
             type: 'mcp_tool_activity',
             id: toolUse.block.id,
-            serverName: 'Documents',
+            serverName: builtin?.serverName || 'Built-in tool',
             toolName: toolUse.block.name,
             status: result?.error ? 'error' : 'done',
           },

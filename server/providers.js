@@ -7,12 +7,12 @@ import { pool } from './db.js'
 import { MODELS, contextWindowFor, findModel } from './models.js'
 import { decryptSecret, encryptSecret, getDeepSeekApiKey } from './security.js'
 import { getSearchAvailability } from './search/index.js'
+import { isDocumentMode } from '../shared/document-modes.js'
 
 /** 供应商协议：OpenAI Chat Completions / OpenAI Responses / Anthropic Messages */
 export const PROVIDER_KINDS = ['openai-chat', 'openai-responses', 'anthropic']
 export const REASONING_LEVELS = ['off', 'low', 'high', 'max']
 export const SEARCH_MODES = ['client', 'none']
-export const DOCUMENT_MODES = ['auto', 'text', 'images', 'retrieval', 'none']
 
 const PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
 const MODEL_ID = /^[\w.:/-]{1,128}$/
@@ -134,8 +134,7 @@ export async function assertSafeBaseUrl(raw, allowPrivateNetwork = false) {
   return url
 }
 
-const normalizeDocumentMode = (value) =>
-  DOCUMENT_MODES.includes(value) ? value : 'auto'
+const normalizeDocumentMode = (value) => (isDocumentMode(value) ? value : 'auto')
 
 const normalizeModel = (value, kind) => {
   if (!value || typeof value !== 'object') {

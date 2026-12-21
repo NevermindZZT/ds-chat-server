@@ -19,7 +19,8 @@
     "start": "node server/index.js",
     "start:bundled": "node dist-server/server.mjs",
     "type": "tsc -p tsconfig.json",
-    "lint": "oxlint src server rspack.config.ts",
+    "test": "node --test tests/*.test.mjs",
+    "lint": "oxlint src server tests rspack.config.ts",
     "format": "oxfmt --write ."
   },
   "dependencies": {

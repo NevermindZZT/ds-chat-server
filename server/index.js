@@ -36,7 +36,8 @@ import {
   setUserDisabled,
   deleteUserAccount,
 } from './db.js'
-import { compactSession, estimateTokens, readCompactionSettings } from './compaction.js'
+import { compactSession, readCompactionSettings } from './compaction.js'
+import { estimateTokens } from './token-estimate.js'
 import { streamDeepSeekWithMcp } from './mcp-agent.js'
 import { DEFAULT_MODEL, MODELS, contextWindowFor } from './models.js'
 import { createAdapter } from './adapters/index.js'
@@ -51,10 +52,13 @@ import {
   saveProvider,
   testProvider,
 } from './providers.js'
-import { builtinToolDefinitions, createBuiltinRunner } from './tools.js'
+import { buildCapabilityRuntime, chatCapabilities, webCapabilities } from './capabilities/index.js'
+import {
+  hashDocumentBuffer,
+  purgeOrphanDocumentExtractions,
+} from './capabilities/documents/store.js'
 import { readPreferences, updatePreferences } from './preferences.js'
 import { genuiDeploymentEnabled, genuiUserEnabled, prepareGenuiRequestBody } from './genui.js'
-import { prepareDocumentRequest } from './documents.js'
 import { TOOL_ROUNDS_MAX, TOOL_ROUNDS_MIN, readToolRounds, saveToolRounds } from './tooling.js'
 import {
   getSearchConfig,
@@ -244,15 +248,12 @@ async function cleanupUnusedAttachments(userId) {
       userId,
       attachment.attachment_id,
     ])
-    await pool.query('DELETE FROM attachment_extractions WHERE user_id=$1 AND attachment_id=$2', [
-      userId,
-      attachment.attachment_id,
-    ])
     const target = path.resolve(root, path.basename(attachment.storage_key))
     if (target.startsWith(`${root}${path.sep}`)) {
       await unlink(target).catch(() => {})
     }
   }
+  await purgeOrphanDocumentExtractions(userId)
 }
 
 app.get('/api/v1/health', async () => ({ ok: true, version: '0.4.2' }))
@@ -765,11 +766,6 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
     Array.isArray(body?.tools) && body.tools.some((tool) => tool?.name === 'deepseek_web_search')
   const searchBackend =
     resolved.kind === 'deepseek' ? null : await resolveSearchBackend(request.chatUser.id)
-  const webToolsAvailable = Boolean(searchBackend) && resolved.model.search !== 'none'
-  const webTools = webToolsAvailable ? builtinToolDefinitions({ search: searchEnabled }) : []
-  const webRunner = webToolsAvailable
-    ? createBuiltinRunner(searchBackend, { search: searchEnabled })
-    : null
   const controller = new AbortController()
   request.raw.on('aborted', () => controller.abort(new Error('Client disconnected')))
   reply.raw.on('close', () => {
@@ -778,50 +774,33 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
     }
   })
   const loadFile = (fileId) => loadAttachment(request.chatUser.id, fileId)
-  let providerBody = resolved.kind === 'deepseek' ? body : { ...body, tools: [] }
-  let documentTools = []
-  let documentRunner = null
-  if (resolved.kind !== 'deepseek') {
-    try {
-      const prepared = await prepareDocumentRequest({
-        body: providerBody,
-        model: resolved.model,
-        kind: resolved.kind,
-        userId: request.chatUser.id,
-        loadFile,
-        signal: controller.signal,
-      })
-      providerBody = prepared.body
-      documentTools = prepared.documentTools
-      documentRunner = prepared.documentRunner
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        return errorResponse(
-          reply,
-          400,
-          error instanceof Error ? error.message : 'Document processing failed.',
-          'document_processing_failed'
-        )
-      }
-      return
+  let capabilityRuntime
+  try {
+    capabilityRuntime = await buildCapabilityRuntime(chatCapabilities, {
+      body: resolved.kind === 'deepseek' ? body : { ...body, tools: [] },
+      model: resolved.model,
+      kind: resolved.kind,
+      userId: request.chatUser.id,
+      loadFile,
+      signal: controller.signal,
+      searchBackend,
+      searchEnabled,
+    })
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      const statusCode = error?.statusCode === 500 ? 500 : 400
+      return errorResponse(
+        reply,
+        statusCode,
+        error instanceof Error ? error.message : 'Capability setup failed.',
+        error?.code || 'capability_setup_failed'
+      )
     }
+    return
   }
-  const builtinTools = [...webTools, ...documentTools]
-  const runners = [webRunner, documentRunner].filter(Boolean)
-  const builtinRunner =
-    runners.length === 0
-      ? null
-      : runners.length === 1
-        ? runners[0]
-        : async (name, input, signal) => {
-            for (const runner of runners) {
-              const result = await runner(name, input, signal)
-              if (result) {
-                return result
-              }
-            }
-            return null
-          }
+  const providerBody = capabilityRuntime.body
+  const builtinTools = capabilityRuntime.tools
+  const builtinRunner = capabilityRuntime.execute
   const adapter = resolved.kind === 'deepseek' ? null : createAdapter(resolved, loadFile)
   const started = performance.now()
   const generationId = randomUUID()
@@ -974,13 +953,15 @@ app.post('/api/anthropic/v1/files', async (request, reply) => {
   const storageKey = fileKey()
   const tempPath = path.join(UPLOAD_DIR, `${storageKey}.tmp`)
   const targetPath = path.join(UPLOAD_DIR, storageKey)
+  const contentHash = hashDocumentBuffer(buffer)
   await writeFile(tempPath, buffer, { mode: 0o600 })
   await rename(tempPath, targetPath)
   await pool.query(
-    `INSERT INTO attachments(user_id,attachment_id,provider_file_id,filename,media_type,byte_size,storage_key)
-     VALUES($1,$2,$3,$4,$5,$6,$7)
+    `INSERT INTO attachments(user_id,attachment_id,provider_file_id,filename,media_type,byte_size,storage_key,content_hash)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
      ON CONFLICT(user_id,attachment_id) DO UPDATE SET provider_file_id=EXCLUDED.provider_file_id,filename=EXCLUDED.filename,
-      media_type=EXCLUDED.media_type,byte_size=EXCLUDED.byte_size,storage_key=EXCLUDED.storage_key,created_at=now()`,
+      media_type=EXCLUDED.media_type,byte_size=EXCLUDED.byte_size,storage_key=EXCLUDED.storage_key,
+      content_hash=EXCLUDED.content_hash,created_at=now()`,
     [
       request.chatUser.id,
       attachmentId,
@@ -989,13 +970,10 @@ app.post('/api/anthropic/v1/files', async (request, reply) => {
       part.mimetype,
       buffer.length,
       storageKey,
+      contentHash,
     ]
   )
-  // 同一附件 ID 可能被重新上传，旧解析缓存必须失效。
-  await pool.query('DELETE FROM attachment_extractions WHERE user_id=$1 AND attachment_id=$2', [
-    request.chatUser.id,
-    attachmentId,
-  ])
+  await purgeOrphanDocumentExtractions(request.chatUser.id)
   return (
     providerFile ?? {
       id: localFileId,
@@ -1022,10 +1000,7 @@ app.delete('/api/anthropic/v1/files/:fileId', async (request, reply) => {
         request.chatUser.id,
         attachmentId,
       ])
-      await pool.query('DELETE FROM attachment_extractions WHERE user_id=$1 AND attachment_id=$2', [
-        request.chatUser.id,
-        attachmentId,
-      ])
+      await purgeOrphanDocumentExtractions(request.chatUser.id)
     }
     return { ok: true }
   }
@@ -1191,11 +1166,13 @@ app.put('/api/v1/attachments/:attachmentId', async (request, reply) => {
   await writeFile(tempPath, buffer, { mode: 0o600 })
   await rename(tempPath, targetPath)
   const providerFileId = request.headers['x-provider-file-id']
+  const contentHash = hashDocumentBuffer(buffer)
   await pool.query(
-    `INSERT INTO attachments(user_id,attachment_id,provider_file_id,filename,media_type,byte_size,storage_key)
-     VALUES($1,$2,$3,$4,$5,$6,$7)
+    `INSERT INTO attachments(user_id,attachment_id,provider_file_id,filename,media_type,byte_size,storage_key,content_hash)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
      ON CONFLICT(user_id,attachment_id) DO UPDATE SET provider_file_id=coalesce(EXCLUDED.provider_file_id,attachments.provider_file_id),
-      filename=EXCLUDED.filename,media_type=EXCLUDED.media_type,byte_size=EXCLUDED.byte_size,storage_key=EXCLUDED.storage_key,created_at=now()`,
+      filename=EXCLUDED.filename,media_type=EXCLUDED.media_type,byte_size=EXCLUDED.byte_size,storage_key=EXCLUDED.storage_key,
+      content_hash=EXCLUDED.content_hash,created_at=now()`,
     [
       request.chatUser.id,
       attachmentId,
@@ -1204,12 +1181,10 @@ app.put('/api/v1/attachments/:attachmentId', async (request, reply) => {
       part.mimetype,
       buffer.length,
       storageKey,
+      contentHash,
     ]
   )
-  await pool.query('DELETE FROM attachment_extractions WHERE user_id=$1 AND attachment_id=$2', [
-    request.chatUser.id,
-    attachmentId,
-  ])
+  await purgeOrphanDocumentExtractions(request.chatUser.id)
   return { ok: true, attachmentId, size: buffer.length }
 })
 
@@ -1366,20 +1341,28 @@ app.post('/api/v1/dsh/messages', async (request, reply) => {
       Array.isArray(request.body?.tools) &&
       request.body.tools.some((tool) => tool?.name === 'deepseek_web_search')
     const searchBackend = await resolveSearchBackend(request.chatUser.id)
-    const webToolsAvailable = Boolean(searchBackend) && resolved.model.search !== 'none'
-    const adapter = createAdapter(resolved, (fileId) => loadAttachment(request.chatUser.id, fileId))
+    const loadFile = (fileId) => loadAttachment(request.chatUser.id, fileId)
+    const adapter = createAdapter(resolved, loadFile)
+    const capabilityRuntime = await buildCapabilityRuntime(webCapabilities, {
+      body: { ...request.body, tools: [] },
+      model: resolved.model,
+      kind: resolved.kind,
+      userId: request.chatUser.id,
+      loadFile,
+      signal: controller.signal,
+      searchBackend,
+      searchEnabled,
+    })
     await streamDeepSeekWithMcp({
       apiKey: resolved.apiKey,
-      body: { ...request.body, tools: [] },
+      body: capabilityRuntime.body,
       maxToolRounds: await readToolRounds(request.chatUser.id),
       signal: controller.signal,
       reply,
       userId: request.chatUser.id,
       openStream: adapter.openStream,
-      builtinTools: webToolsAvailable ? builtinToolDefinitions({ search: searchEnabled }) : [],
-      builtinRunner: webToolsAvailable
-        ? createBuiltinRunner(searchBackend, { search: searchEnabled })
-        : null,
+      builtinTools: capabilityRuntime.tools,
+      builtinRunner: capabilityRuntime.execute,
       onEvent() {},
     })
   } catch (error) {

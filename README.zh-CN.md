@@ -105,6 +105,7 @@ pnpm dev
 ```sh
 pnpm type
 pnpm lint
+pnpm test
 pnpm build
 ```
 
