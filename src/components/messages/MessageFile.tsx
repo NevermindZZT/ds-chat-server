@@ -4,6 +4,7 @@ import { useTranslate } from '../../i18n/index.js'
 import { useUploads } from '../../services/attachments.js'
 import type { FileAttachment } from '../../services/chat/types.js'
 import { IconPhotoErrorFill20, IconRefreshOutline16 } from '../base/icons.js'
+import { ImageLightbox } from '../base/ImageLightbox.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { FileCard } from '../files/FileCard.js'
 import { useFileView } from '../files/useFileView.js'
@@ -36,6 +37,7 @@ export const MessageFile = ({
   const t = useTranslate()
   const { image, url, link } = useFileView(file.id, file.name)
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const upload = useUploadState(file)
   const uploading = upload?.status === 'uploading'
   const failed = upload?.status === 'error'
@@ -112,14 +114,33 @@ export const MessageFile = ({
       )
     }
 
-    // 正常态：链接到原件
-    return link ? (
-      <a className={clsx(styles.image, styles.imageThumb)} {...link} title={file.name}>
-        {preview}
-      </a>
-    ) : (
+    // 正常态：点击在应用内打开大图预览，不再跳转到图片直链
+    if (!url) {
       // 原件还没加载出来（极短暂）
-      <div className={styles.image} />
+      return <div className={styles.image} />
+    }
+    return (
+      <>
+        {failedUrl === url ? (
+          <div className={clsx(styles.image, styles.imageThumb)} title={file.name}>
+            {preview}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={clsx(styles.image, styles.imageThumb)}
+            title={file.name}
+            aria-label={t('viewImage')}
+            aria-haspopup="dialog"
+            onClick={() => setPreviewOpen(true)}
+          >
+            {preview}
+          </button>
+        )}
+        {previewOpen && failedUrl !== url ? (
+          <ImageLightbox src={url} alt={file.name} onClose={() => setPreviewOpen(false)} />
+        ) : null}
+      </>
     )
   }
 
