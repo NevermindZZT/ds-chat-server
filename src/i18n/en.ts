@@ -31,6 +31,7 @@ export const en = {
   copied: 'Copied',
   copyFailed: 'Copy failed. Please long-press or select the text to copy.',
   send: 'Send',
+  generationStopFailed: 'Unable to stop generation. Please try again.',
   editMessage: 'Edit message',
   regenerate: 'Regenerate',
   continueGenerating: 'Continue',

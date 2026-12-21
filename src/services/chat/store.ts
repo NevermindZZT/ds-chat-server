@@ -3,8 +3,20 @@ import { showToast } from '../../components/base/toastState.js'
 import { create } from 'zustand'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
-import { ApiError, streamMessage } from '../api/client.js'
-import type { ChatModel, CreateMessageRequest, ReasoningEffort } from '../api/types.js'
+import { ApiError } from '../api/client.js'
+import type {
+  ChatModel,
+  CreateMessageRequest,
+  MessageStreamEvent,
+  ReasoningEffort,
+} from '../api/types.js'
+import {
+  cancelGeneration,
+  createGeneration,
+  streamGeneration,
+  type GenerationSnapshot,
+  type GenerationStatusEvent,
+} from '../api/generations.js'
 import { getModelInfo, normalizeEffort } from '../models.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
@@ -70,7 +82,13 @@ const serverTools = (search: boolean): CreateMessageRequest['tools'] => {
 }
 
 /** 允许自动补标题的请求；手动重命名后取消本轮标题写入，包含主动清空标题的情况。 */
-const titleRequests = new Set<AbortController>()
+const titleRequests = new Set<string>()
+
+type ActiveStream = {
+  generationId: string
+  abort: () => void
+  cancelRequested?: boolean
+}
 
 type ChatState = {
   ready: boolean
@@ -85,7 +103,7 @@ type ChatState = {
   /** null 表示新对话（欢迎页） */
   activeId: string | null
   /** 正在生成回复的会话 */
-  streaming: Record<string, AbortController>
+  streaming: Record<string, ActiveStream>
 }
 
 export const useChatStore = create<ChatState>(() => ({
@@ -275,13 +293,24 @@ export const bindChatPersistence = () => {
   const onVisibilityChange = () => {
     if (document.visibilityState === 'hidden') {
       save()
+    } else {
+      for (const id of Object.keys(get().sessionCache)) {
+        void recoverSessionGenerations(id)
+      }
+    }
+  }
+  const onOnline = () => {
+    for (const id of Object.keys(get().sessionCache)) {
+      void recoverSessionGenerations(id)
     }
   }
   document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('pagehide', save)
+  window.addEventListener('online', onOnline)
   return () => {
     document.removeEventListener('visibilitychange', onVisibilityChange)
     window.removeEventListener('pagehide', save)
+    window.removeEventListener('online', onOnline)
   }
 }
 
@@ -301,6 +330,8 @@ const createReply = (session?: Session): AssistantMessage => {
     prefix: true,
     status: 'pending',
     blocks: [],
+    generationId: createId(),
+    generationSeq: 0,
   }
 }
 
@@ -308,7 +339,7 @@ const createReply = (session?: Session): AssistantMessage => {
 const replyEffort = (reply: AssistantMessage): ReasoningEffort =>
   reply.effort ?? (reply.thinking ? 'high' : 'off')
 
-/** 仍在生成中的回复（页面关闭或导出时未结束）按「已停止」处理 */
+/** 旧版没有后台任务 ID 的未完成回复按「已停止」处理；有任务 ID 的等恢复流程接管。 */
 const settleInterrupted = (session: Session): Session => {
   if (
     !session.messages.some(
@@ -320,12 +351,22 @@ const settleInterrupted = (session: Session): Session => {
   return {
     ...session,
     messages: session.messages.map((m) =>
-      m.role === 'assistant' && (m.status === 'pending' || m.status === 'streaming')
+      m.role === 'assistant' &&
+      (m.status === 'pending' || m.status === 'streaming') &&
+      !m.generationId
         ? settleReply(m, 'stopped', session.updatedAt)
         : m
     ),
   }
 }
+
+const hasPendingGeneration = (session: Session) =>
+  session.messages.some(
+    (m) =>
+      m.role === 'assistant' &&
+      (m.status === 'pending' || m.status === 'streaming') &&
+      typeof m.generationId === 'string'
+  )
 
 export const initChat = (): Promise<void> => {
   if (get().ready) {
@@ -394,6 +435,10 @@ const ensureSessionLoaded = (id: string): Promise<void> => {
         touchSession(id)
         set((state) => ({ sessionCache: { ...state.sessionCache, [id]: session } }))
         trimSessionCache()
+        if (hasPendingGeneration(session)) {
+          void recoverSessionGenerations(id)
+          return
+        }
       }
 
       // 没有本地副本时不要发条件请求，否则会拿到 304 却无内容可用。
@@ -437,6 +482,9 @@ const ensureSessionLoaded = (id: string): Promise<void> => {
       }))
       if (session !== loaded.session) {
         persist(id)
+      }
+      if (hasPendingGeneration(session)) {
+        void recoverSessionGenerations(id)
       }
       trimSessionCache()
     } catch (error) {
@@ -485,8 +533,9 @@ export const replaceHistory = async (write: () => Promise<void>): Promise<number
   }
   set({ importingHistory: true })
   try {
-    for (const controller of Object.values(get().streaming)) {
-      controller.abort()
+    for (const stream of Object.values(get().streaming)) {
+      stream.abort()
+      void cancelGeneration(stream.generationId).catch(() => {})
     }
     // 已开始的单条删除先同步到内存，避免本次替换失败后列表残留已被删除的记录。
     await Promise.all(deletionTasks)
@@ -542,6 +591,9 @@ export const selectSession = (id: string) => {
     touchSession(id)
     set({ activeId: id })
     void ensureSessionLoaded(id)
+    if (getSession(id)) {
+      void recoverSessionGenerations(id)
+    }
     trimSessionCache()
   }
 }
@@ -552,7 +604,7 @@ export const renameSession = (id: string, title: string) => {
   }
   const controller = getStreamController(id)
   if (controller) {
-    titleRequests.delete(controller)
+    titleRequests.delete(controller.generationId)
   }
   if (getSession(id)) {
     updateSession(id, (session) => ({ ...session, title }))
@@ -584,7 +636,11 @@ const removeSessionData = async (id: string): Promise<boolean> => {
   const epoch = historyEpoch
   deletingSessions.add(id)
   try {
-    getStreamController(id)?.abort()
+    const stream = getStreamController(id)
+    stream?.abort()
+    if (stream) {
+      void cancelGeneration(stream.generationId).catch(() => {})
+    }
     // 等本会话的流收尾，避免删除之后又被收尾保存写回来。
     await waitForIdle(id)
     if (epoch !== historyEpoch) {
@@ -629,7 +685,19 @@ const removeSessionData = async (id: string): Promise<boolean> => {
   }
 }
 
-export const stopReply = (sessionId: string) => getStreamController(sessionId)?.abort()
+export const stopReply = (sessionId: string) => {
+  const stream = getStreamController(sessionId)
+  if (!stream) {
+    return
+  }
+  stream.cancelRequested = true
+  void cancelGeneration(stream.generationId).catch((error) => {
+    if (error instanceof ApiError && error.kind === 'http' && error.status === 404) {
+      return
+    }
+    showToast(error instanceof Error ? error.message : translate('generationStopFailed'))
+  })
+}
 
 const requestContextCompaction = async (
   sessionId: string,
@@ -995,6 +1063,8 @@ export const continueReply = (sessionId: string, messageId: string) => {
     stopReason: undefined,
     stopDetails: undefined,
     error: undefined,
+    generationId: createId(),
+    generationSeq: 0,
   }
   updateReply(sessionId, reply)
   updateSession(sessionId, (s) => ({ ...s, updatedAt: Date.now() }))
@@ -1022,7 +1092,13 @@ export const retryUpload = (sessionId: string, messageId: string) => {
   ) {
     return
   }
-  const reply: AssistantMessage = { ...previous, status: 'pending', error: undefined }
+  const reply: AssistantMessage = {
+    ...previous,
+    status: 'pending',
+    error: undefined,
+    generationId: createId(),
+    generationSeq: 0,
+  }
   updateReply(sessionId, reply)
   persist(sessionId)
   void streamReply(sessionId, reply, { history: path.slice(0, index - 1), question })
@@ -1253,12 +1329,216 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
  * 补传失败时回复记为 upload 错误，可重试。
  * 服务端判定 file_id 失效时重新补传后重发，退避重试且次数有上限，超过则按原始报错收尾。
  */
-const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {
-  const controller = new AbortController()
-  if (!getSession(sessionId)?.title) {
-    titleRequests.add(controller)
+const waitForReconnect = (attempt: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    const delay =
+      Math.min(30_000, 1_000 * 2 ** Math.min(attempt, 5)) * (0.8 + Math.random() * 0.4)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const done = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+      }
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    timer = setTimeout(done, delay)
+    signal.addEventListener('abort', done, { once: true })
+  })
+
+const isRetryableGenerationError = (error: unknown) =>
+  error instanceof ApiError &&
+  (error.kind === 'network' ||
+    error.kind === 'interrupted' ||
+    (error.kind === 'http' &&
+      (error.status === 408 || error.status === 429 || (error.status ?? 0) >= 500)))
+
+/** Reader errors from a dropped SSE/fetch stream are plain errors; reconnect on any non-HTTP failure. */
+const isRetryableStreamError = (error: unknown) =>
+  !(error instanceof ApiError) || isRetryableGenerationError(error)
+
+const ensureGenerationCreated = async (
+  input: Parameters<typeof createGeneration>[0],
+  signal: AbortSignal,
+  isCancelled: () => boolean
+) => {
+  for (let attempt = 0; ; attempt += 1) {
+    if (isCancelled()) {
+      throw new ApiError('interrupted', '')
+    }
+    try {
+      return await createGeneration(input, signal)
+    } catch (error) {
+      if (signal.aborted || isCancelled()) {
+        throw error
+      }
+      if (!isRetryableGenerationError(error)) {
+        throw error
+      }
+      await waitForReconnect(attempt, signal)
+      throwIfAborted(signal)
+      if (isCancelled()) {
+        throw new ApiError('interrupted', '')
+      }
+    }
   }
-  set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
+}
+
+type GenerationOutcome =
+  | { outcome: 'completed' | 'stopped' }
+  | { outcome: 'error'; error: ApiError }
+
+type GenerationResult =
+  | { outcome: 'completed'; reply: AssistantMessage; receivedContent: boolean }
+  | { outcome: 'stopped'; reply: AssistantMessage; receivedContent: boolean }
+  | { outcome: 'error'; error: ApiError; reply: AssistantMessage; receivedContent: boolean }
+
+const generationOutcomeFor = (status: GenerationStatusEvent): GenerationOutcome => {
+  if (status.status === 'completed') {
+    return { outcome: 'completed' }
+  }
+  if (status.status === 'cancelled') {
+    return { outcome: 'stopped' }
+  }
+  if (status.status === 'error' || status.status === 'interrupted') {
+    return {
+      outcome: 'error',
+      error: new ApiError(
+        'stream',
+        status.error ?? status.message?.error?.message ?? 'Generation failed.'
+      ),
+    }
+  }
+  throw new ApiError('protocol', 'Unexpected generation status.')
+}
+
+const mergeSnapshotMessage = (
+  current: AssistantMessage,
+  incoming: AssistantMessage
+): AssistantMessage => ({
+  ...incoming,
+  parentId: current.parentId,
+  selectedChildId: current.selectedChildId,
+})
+
+/**
+ * Follow a server generation through snapshot + live events + terminal status.
+ * Reconnect loops are local only: a dropped HTTP response never sends a cancel or re-creates the turn.
+ */
+const followGeneration = async ({
+  generationId,
+  reply,
+  signal,
+  onReply,
+  onTitle,
+}: {
+  generationId: string
+  reply: AssistantMessage
+  signal: AbortSignal
+  onReply: (reply: AssistantMessage) => void
+  onTitle: (title: string) => void
+}): Promise<GenerationResult> => {
+  let current = reply
+  let blockIndexes = new Map<number, number>()
+  let receivedContent = false
+  const baselineBlocks = reply.blocks.length
+
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const status = await streamGeneration(
+        generationId,
+        {
+          onSnapshot(snapshot: GenerationSnapshot) {
+            if (snapshot.blockIndexes) {
+              blockIndexes = new Map(snapshot.blockIndexes)
+            }
+            if (snapshot.message) {
+              current = mergeSnapshotMessage(current, snapshot.message)
+              receivedContent ||= snapshot.message.blocks.length > baselineBlocks
+            }
+            if (snapshot.title) {
+              onTitle(snapshot.title)
+            }
+            onReply(current)
+          },
+          onEvent(event: MessageStreamEvent, seq: number) {
+            if (event.type === 'content_block_start') {
+              receivedContent = true
+            }
+            if (event.type === 'message_delta' && event.delta.title) {
+              onTitle(event.delta.title)
+            }
+            current = applyEvent(current, event, Date.now(), blockIndexes)
+            if (seq > 0) {
+              current = { ...current, generationSeq: seq }
+            }
+            onReply(current)
+          },
+          onStatus(status: GenerationStatusEvent) {
+            if (status.message) {
+              current = mergeSnapshotMessage(current, status.message)
+            }
+            if (status.blockIndexes) {
+              blockIndexes = new Map(status.blockIndexes)
+            }
+            if (status.seq > 0) {
+              current = { ...current, generationSeq: status.seq }
+            }
+            if (status.title) {
+              onTitle(status.title)
+            }
+            onReply(current)
+          },
+        },
+        signal
+      )
+      const outcome = generationOutcomeFor(status)
+      if (outcome.outcome === 'error') {
+        return {
+          outcome: 'error',
+          error: outcome.error,
+          reply: current,
+          receivedContent,
+        }
+      }
+      if (outcome.outcome === 'completed') {
+        return { outcome: 'completed', reply: current, receivedContent }
+      }
+      return { outcome: 'stopped', reply: current, receivedContent }
+    } catch (error) {
+      if (signal.aborted) {
+        throw error
+      }
+      if (!isRetryableStreamError(error)) {
+        throw error
+      }
+      await waitForReconnect(attempt, signal)
+      throwIfAborted(signal)
+    }
+  }
+}
+
+const generationRecoveries = new Map<string, Promise<void>>()
+
+/**
+ * Reattach a pending assistant message to its existing background job.
+ * Network failures keep retrying with backoff; only an explicit 404/terminal result settles it.
+ */
+const recoverReply = async (sessionId: string, messageId: string) => {
+  if (get().importingHistory || deletingSessions.has(sessionId) || getStreamController(sessionId)) {
+    return
+  }
+  const initial = getSession(sessionId)?.messages.find((message) => message.id === messageId)
+  if (!initial || initial.role !== 'assistant' || !initial.generationId) {
+    return
+  }
+  const generationId = initial.generationId
+  const controller = new AbortController()
+  const handle: ActiveStream = { generationId, abort: () => controller.abort() }
+  set((state) => ({ streaming: { ...state.streaming, [sessionId]: handle } }))
   let reply = initial
   let frame = 0
   const flush = () => {
@@ -1267,6 +1547,178 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
     updateReply(sessionId, reply)
   }
   streamFlushes.set(sessionId, flush)
+  const applyTitle = (value: string) => {
+    const title = value.trim()
+    if (!title || get().importingHistory) {
+      return
+    }
+    const current = getSession(sessionId)
+    if (!current || current.title) {
+      return
+    }
+    updateSession(sessionId, (session) => (session.title ? session : { ...session, title }))
+  }
+
+  try {
+    const result = await followGeneration({
+      generationId,
+      reply,
+      signal: controller.signal,
+      onReply(next) {
+        reply = next
+        if (document.visibilityState === 'hidden') {
+          flush()
+        } else {
+          frame ||= requestAnimationFrame(flush)
+        }
+      },
+      onTitle: applyTitle,
+    })
+    reply = result.reply
+    if (result.outcome === 'completed') {
+      reply = settleReply(reply, 'done', Date.now())
+    } else if (result.outcome === 'stopped') {
+      reply = settleReply(reply, 'stopped', Date.now())
+    } else {
+      const error = result.error
+      reply = settleReply(reply, 'error', Date.now(), {
+        kind: error.kind,
+        message: error.message,
+        status: error.status,
+        localMessage: error.localMessage,
+      })
+    }
+  } catch (error) {
+    if (controller.signal.aborted) {
+      reply = settleReply(reply, 'stopped', Date.now())
+    } else if (error instanceof ApiError && error.kind === 'http' && error.status === 404) {
+      reply = settleReply(reply, 'error', Date.now(), {
+        kind: 'network',
+        message: 'Generation is no longer available.',
+      })
+    } else if (error instanceof ApiError) {
+      reply = settleReply(reply, 'error', Date.now(), {
+        kind: error.kind,
+        message: error.message,
+        status: error.status,
+        localMessage: error.localMessage,
+      })
+    } else {
+      reply = settleReply(reply, 'error', Date.now(), {
+        kind: 'protocol',
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  } finally {
+    streamFlushes.delete(sessionId)
+    cancelAnimationFrame(frame)
+    updateReply(sessionId, reply)
+    set((state) => ({
+      streaming: Object.fromEntries(
+        Object.entries(state.streaming).filter(([id]) => id !== sessionId)
+      ),
+    }))
+    persist(sessionId)
+  }
+}
+
+/** Recover every pending assistant reply in a session. At most one job per session runs at once. */
+const recoverSessionGenerations = (sessionId: string): Promise<void> => {
+  if (
+    get().importingHistory ||
+    deletingSessions.has(sessionId) ||
+    getStreamController(sessionId)
+  ) {
+    return Promise.resolve()
+  }
+  const running = generationRecoveries.get(sessionId)
+  if (running) {
+    return running
+  }
+  const session = getSession(sessionId)
+  if (!session) {
+    return Promise.resolve()
+  }
+  const pendingIds = session.messages
+    .filter(
+      (message) =>
+        message.role === 'assistant' &&
+        (message.status === 'pending' || message.status === 'streaming') &&
+        typeof message.generationId === 'string'
+    )
+    .map((message) => message.id)
+  if (pendingIds.length === 0) {
+    return Promise.resolve()
+  }
+  const task = (async () => {
+    for (const messageId of pendingIds) {
+      if (getStreamController(sessionId)) {
+        return
+      }
+      const current = getSession(sessionId)?.messages.find((message) => message.id === messageId)
+      if (!current || current.role !== 'assistant' || !current.generationId) {
+        continue
+      }
+      await recoverReply(sessionId, messageId)
+    }
+  })().finally(() => {
+    generationRecoveries.delete(sessionId)
+  })
+  generationRecoveries.set(sessionId, task)
+  return task
+}
+
+const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {
+  const controller = new AbortController()
+  let generationId = initial.generationId ?? createId()
+  let reply: AssistantMessage = {
+    ...initial,
+    generationId,
+    generationSeq: 0,
+  }
+  const handle: ActiveStream = {
+    generationId,
+    abort: () => controller.abort(),
+  }
+  if (!getSession(sessionId)?.title) {
+    titleRequests.add(generationId)
+  }
+  set((state) => ({ streaming: { ...state.streaming, [sessionId]: handle } }))
+  updateReply(sessionId, reply)
+  persist(sessionId)
+  let frame = 0
+  const flush = () => {
+    cancelAnimationFrame(frame)
+    frame = 0
+    updateReply(sessionId, reply)
+  }
+  streamFlushes.set(sessionId, flush)
+  const publish = (next: AssistantMessage) => {
+    reply = next
+    if (document.visibilityState === 'hidden') {
+      flush()
+    } else {
+      frame ||= requestAnimationFrame(flush)
+    }
+  }
+  const applyTitle = (value: string) => {
+    const title = value.trim()
+    if (
+      !title ||
+      !titleRequests.has(generationId) ||
+      controller.signal.aborted ||
+      get().importingHistory
+    ) {
+      return
+    }
+    const session = getSession(sessionId)
+    if (session?.title) {
+      titleRequests.delete(generationId)
+      return
+    }
+    updateSession(sessionId, (current) => (current.title ? current : { ...current, title }))
+    titleRequests.delete(generationId)
+  }
 
   try {
     for (let attempt = 0; ; attempt += 1) {
@@ -1307,47 +1759,52 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           latestReminder,
           getModelInfo(requestModel).vision
         )
-        const events = streamMessage(
-          '',
+        const requestBody: CreateMessageRequest = {
+          model: requestModel,
+          system,
+          messages,
+          thinking: { type: requestEffort === 'off' ? 'disabled' : 'enabled' },
+          ...(requestEffort === 'off' ? {} : { output_config: { effort: requestEffort } }),
+          safety_check: SAFETY_CHECK,
+          tools: serverTools(initial.search ?? false),
+          ...(titleRequests.has(generationId) ? { title: { enabled: true } } : {}),
+        }
+        await ensureGenerationCreated(
           {
-            model: requestModel,
-            system,
-            messages,
-            thinking: { type: requestEffort === 'off' ? 'disabled' : 'enabled' },
-            ...(requestEffort === 'off' ? {} : { output_config: { effort: requestEffort } }),
-            safety_check: SAFETY_CHECK,
-            tools: serverTools(initial.search ?? false),
-            ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
+            id: generationId,
+            sessionId,
+            assistant: reply,
+            request: requestBody,
           },
           controller.signal,
-          sessionId
+          () => handle.cancelRequested === true
         )
-        const blockIndexes = new Map<number, number>()
-        for await (const event of events) {
-          receivedContent ||= event.type === 'content_block_start'
-          if (
-            event.type === 'message_delta' &&
-            (event.delta.stop_reason === 'end_turn' || event.delta.stop_reason === 'max_tokens') &&
-            event.delta.title?.trim() &&
-            titleRequests.has(controller) &&
-            !controller.signal.aborted &&
-            !get().importingHistory
-          ) {
-            const title = event.delta.title.trim()
-            updateSession(sessionId, (session) => (session.title ? session : { ...session, title }))
-            titleRequests.delete(controller)
-          }
-          reply = applyEvent(reply, event, Date.now(), blockIndexes)
-          if (document.visibilityState === 'hidden') {
-            flush()
-          } else {
-            frame ||= requestAnimationFrame(flush)
-          }
+        if (handle.cancelRequested) {
+          void cancelGeneration(generationId).catch(() => {})
         }
-        reply = settleReply(reply, 'done', Date.now())
-        break
+        const result = await followGeneration({
+          generationId,
+          reply,
+          signal: controller.signal,
+          onReply: publish,
+          onTitle: applyTitle,
+        })
+        reply = result.reply
+        receivedContent ||= result.receivedContent
+        if (result.outcome === 'completed') {
+          reply = settleReply(reply, 'done', Date.now())
+          break
+        }
+        if (result.outcome === 'stopped') {
+          reply = settleReply(reply, 'stopped', Date.now())
+          break
+        }
+        throw result.error
       } catch (error) {
-        if (controller.signal.aborted) {
+        if (controller.signal.aborted || handle.cancelRequested) {
+          if (handle.cancelRequested) {
+            void cancelGeneration(generationId).catch(() => {})
+          }
           reply = settleReply(reply, 'stopped', Date.now())
           break
         }
@@ -1371,6 +1828,22 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             reply = settleReply(reply, 'stopped', Date.now())
             break
           }
+          titleRequests.delete(generationId)
+          generationId = createId()
+          handle.generationId = generationId
+          if (!getSession(sessionId)?.title) {
+            titleRequests.add(generationId)
+          }
+          reply = {
+            ...reply,
+            generationId,
+            generationSeq: 0,
+            status: 'pending',
+            endedAt: undefined,
+            error: undefined,
+          }
+          updateReply(sessionId, reply)
+          persist(sessionId)
           continue
         }
         if (error instanceof ApiError && error.kind === 'interrupted' && reply.stopReason) {
@@ -1393,7 +1866,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       }
     }
   } finally {
-    titleRequests.delete(controller)
+    titleRequests.delete(generationId)
     streamFlushes.delete(sessionId)
     cancelAnimationFrame(frame)
     updateReply(sessionId, reply)

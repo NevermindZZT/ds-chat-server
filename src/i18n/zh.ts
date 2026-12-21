@@ -27,6 +27,7 @@ export const zh = {
   copied: '已复制',
   copyFailed: '复制失败，请长按或选中文本后复制',
   send: '发送',
+  generationStopFailed: '停止生成失败，请重试',
   editMessage: '编辑消息',
   regenerate: '重新生成',
   continueGenerating: '继续生成',

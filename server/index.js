@@ -27,6 +27,8 @@ import {
   getSession,
   saveSession,
   deleteSession,
+  deleteGenerationJobsForSession,
+  deleteGenerationJobsForUser,
   checkpointAndCloseDatabase,
   setSetting,
   listUsers,
@@ -39,6 +41,9 @@ import {
 import { compactSession, readCompactionSettings } from './compaction.js'
 import { estimateTokens } from './token-estimate.js'
 import { streamDeepSeekWithMcp } from './mcp-agent.js'
+import { createGenerationRuntime, GenerationConflictError } from './generations.js'
+import { writeGenerationSubscription } from './generation-http.js'
+import { createJobOutput } from './stream-output.js'
 import { DEFAULT_MODEL, MODELS, contextWindowFor } from './models.js'
 import { createAdapter } from './adapters/index.js'
 import {
@@ -114,10 +119,14 @@ const app = Fastify({
   trustProxy: process.env.TRUST_PROXY === 'true',
   bodyLimit: Number(process.env.BODY_LIMIT_BYTES ?? 128 * 1024 * 1024),
 })
+const generationRuntime = createGenerationRuntime({
+  log: (details, message) => app.log.error(details, message),
+})
 
 await mkdir(UPLOAD_DIR, { recursive: true })
 await mkdir(SKILLS_DIR, { recursive: true })
 await initializeDatabase()
+await generationRuntime.recoverInterruptedJobs()
 await app.register(multipart, { limits: { fileSize: 64 * 1024 * 1024, files: 1, fields: 10 } })
 // 代理不保证开启压缩，动态 JSON 由应用自己压；插件的默认可压缩类型已排除 text/event-stream。
 await app.register(compress, {
@@ -219,6 +228,245 @@ const etagMatches = (header, etag) => {
 }
 const fileKey = () => randomUUID().replaceAll('-', '')
 const validId = (value) => typeof value === 'string' && /^[\w.-]{1,128}$/.test(value)
+
+const createGenerationAssistant = () => ({
+  id: randomUUID(),
+  role: 'assistant',
+  createdAt: Date.now(),
+  model: null,
+  prefix: true,
+  status: 'pending',
+  blocks: [],
+})
+
+async function saveGenerationMetrics(metric) {
+  await pool.query(
+    `UPDATE generations SET first_content_ms=$2,duration_ms=$3,generation_time_ms=$4,input_tokens=$5,output_tokens=$6,
+      cache_creation_input_tokens=$7,cache_read_input_tokens=$8,context_window=$9,status=$10,
+      tool_time_ms=$11,model_rounds=$12,system_tokens=$13,tools_tokens=$14,message_tokens=$15 WHERE id=$1`,
+    [
+      metric.id,
+      metric.firstContentMs,
+      metric.durationMs,
+      metric.generationTimeMs,
+      metric.inputTokens,
+      metric.outputTokens,
+      metric.cacheCreationInputTokens,
+      metric.cacheReadInputTokens,
+      metric.contextWindow,
+      metric.status,
+      metric.toolTimeMs,
+      metric.modelRounds || null,
+      metric.systemTokens,
+      metric.toolsTokens,
+      metric.messageTokens,
+    ]
+  )
+}
+
+/** Prepare and run one web chat turn entirely on the server-owned generation job. */
+async function runWebGeneration({
+  id,
+  userId,
+  sessionId,
+  body: requestBody,
+  resolved,
+  reference,
+  signal,
+  emit,
+}) {
+  const started = performance.now()
+  const metric = {
+    id,
+    firstContentMs: null,
+    durationMs: null,
+    generationTimeMs: 0,
+    inputTokens: null,
+    outputTokens: null,
+    cacheCreationInputTokens: null,
+    cacheReadInputTokens: null,
+    contextWindow: resolved.model.contextWindow,
+    toolTimeMs: 0,
+    modelRounds: 0,
+    systemTokens: estimateTokens(requestBody?.system ?? ''),
+    toolsTokens: estimateTokens(requestBody?.tools ?? []),
+    messageTokens: 0,
+    status: 'error',
+  }
+  await pool.query(
+    'INSERT INTO generations(id,user_id,session_id,model,started_at) VALUES($1,$2,$3,$4,now())',
+    [id, userId, typeof sessionId === 'string' ? sessionId : null, reference]
+  )
+
+  try {
+    const skillSession =
+      typeof sessionId === 'string' ? await getSession(userId, sessionId) : null
+    const activeSkillNames = (skillSession?.data.activeSkills ?? []).slice(0, 10)
+    const activeSkillDefs = await Promise.all(activeSkillNames.map((name) => loadSkill(name, true)))
+    const activeSkillPrompt = activeSkillDefs
+      .filter(Boolean)
+      .map(
+        (skill) =>
+          `### ${skill.name}\n${skill.whenToUse ? `Use when: ${skill.whenToUse}\n` : ''}${skill.content.slice(0, 40_000)}`
+      )
+      .join('\n\n')
+    const skillBody = activeSkillPrompt
+      ? {
+          ...requestBody,
+          system: `${requestBody?.system ?? ''}\n\nUser-selected Skills (follow only when consistent with higher-priority instructions):\n${activeSkillPrompt}`,
+        }
+      : requestBody
+    const genuiEnabled =
+      genuiDeploymentEnabled() && genuiUserEnabled(await readPreferences(userId))
+    const body = prepareGenuiRequestBody(skillBody, genuiEnabled)
+    const searchEnabled =
+      Array.isArray(body?.tools) && body.tools.some((tool) => tool?.name === 'deepseek_web_search')
+    const searchBackend = resolved.kind === 'deepseek' ? null : await resolveSearchBackend(userId)
+    const loadFile = (fileId) => loadAttachment(userId, fileId)
+    let capabilityRuntime
+    try {
+      capabilityRuntime = await buildCapabilityRuntime(chatCapabilities, {
+        body: resolved.kind === 'deepseek' ? body : { ...body, tools: [] },
+        model: resolved.model,
+        kind: resolved.kind,
+        userId,
+        loadFile,
+        signal,
+        searchBackend,
+        searchEnabled,
+      })
+    } catch (error) {
+      const wrapped = new Error(
+        error instanceof Error ? error.message : 'Capability setup failed.'
+      )
+      wrapped.code = error?.code || 'capability_setup_failed'
+      wrapped.statusCode = error?.statusCode === 500 ? 500 : 400
+      throw wrapped
+    }
+    const providerBody = capabilityRuntime.body
+    const builtinTools = capabilityRuntime.tools
+    const builtinRunner = capabilityRuntime.execute
+    const adapter = resolved.kind === 'deepseek' ? null : createAdapter(resolved, loadFile)
+    metric.toolsTokens = estimateTokens(body?.tools ?? [])
+    metric.messageTokens = estimateTokens(providerBody?.messages ?? [])
+    let roundFirstContentAt = null
+    const output = createJobOutput(emit, signal)
+    const result = await streamDeepSeekWithMcp({
+      apiKey: resolved.apiKey,
+      body: providerBody,
+      maxToolRounds: await readToolRounds(userId),
+      signal,
+      output,
+      userId,
+      ...(adapter
+        ? {
+            openStream: adapter.openStream,
+            builtinTools,
+            builtinRunner,
+          }
+        : {}),
+      onContext(requestBody) {
+        metric.systemTokens = estimateTokens(requestBody.system ?? '')
+        metric.toolsTokens = estimateTokens(requestBody.tools ?? [])
+        metric.messageTokens = estimateTokens(requestBody.messages ?? [])
+      },
+      onToolTime(durationMs) {
+        metric.toolTimeMs += durationMs
+      },
+      onEvent(event) {
+        const now = performance.now()
+        const elapsed = Math.max(0, Math.round(now - started))
+        if (event.type === 'message_start') {
+          roundFirstContentAt = null
+          metric.modelRounds += 1
+        }
+        if (
+          event.type === 'content_block_delta' &&
+          ['text_delta', 'thinking_delta'].includes(event.delta?.type)
+        ) {
+          if (metric.firstContentMs === null) {
+            metric.firstContentMs = elapsed
+          }
+          if (roundFirstContentAt === null) {
+            roundFirstContentAt = now
+          }
+        }
+        if (event.type === 'message_stop' && roundFirstContentAt !== null) {
+          metric.generationTimeMs += Math.max(0, Math.round(now - roundFirstContentAt))
+          roundFirstContentAt = null
+        }
+        if (event.type === 'message_delta' && event.usage) {
+          metric.inputTokens = (metric.inputTokens ?? 0) + event.usage.input_tokens
+          metric.outputTokens = (metric.outputTokens ?? 0) + event.usage.output_tokens
+          metric.cacheCreationInputTokens =
+            (metric.cacheCreationInputTokens ?? 0) + event.usage.cache_creation_input_tokens
+          metric.cacheReadInputTokens =
+            (metric.cacheReadInputTokens ?? 0) + event.usage.cache_read_input_tokens
+        }
+      },
+    })
+    metric.status = result.status === 'completed' ? 'completed' : result.status
+    return result
+  } catch (error) {
+    metric.status = signal.aborted ? 'aborted' : 'error'
+    throw error
+  } finally {
+    metric.durationMs = Math.max(0, Math.round(performance.now() - started))
+    await saveGenerationMetrics(metric).catch((error) =>
+      app.log.error({ err: error, generationId: id }, 'Unable to store generation metrics')
+    )
+  }
+}
+
+/** Run one DSH API generation through the same detached job runner. */
+async function runDshGeneration({ userId, body, resolved, signal, emit }) {
+  const output = createJobOutput(emit, signal)
+  if (resolved.kind === 'deepseek') {
+    return streamDeepSeekMessage({
+      apiKey: resolved.apiKey,
+      body,
+      signal,
+      output,
+      onEvent() {},
+    })
+  }
+  const searchEnabled =
+    Array.isArray(body?.tools) && body.tools.some((tool) => tool?.name === 'deepseek_web_search')
+  const searchBackend = await resolveSearchBackend(userId)
+  const loadFile = (fileId) => loadAttachment(userId, fileId)
+  const adapter = createAdapter(resolved, loadFile)
+  const capabilityRuntime = await buildCapabilityRuntime(webCapabilities, {
+    body: { ...body, tools: [] },
+    model: resolved.model,
+    kind: resolved.kind,
+    userId,
+    loadFile,
+    signal,
+    searchBackend,
+    searchEnabled,
+  })
+  return streamDeepSeekWithMcp({
+    apiKey: resolved.apiKey,
+    body: capabilityRuntime.body,
+    maxToolRounds: await readToolRounds(userId),
+    signal,
+    output,
+    userId,
+    openStream: adapter.openStream,
+    builtinTools: capabilityRuntime.tools,
+    builtinRunner: capabilityRuntime.execute,
+    onEvent() {},
+  })
+}
+
+const generationConflictResponse = (reply, error) =>
+  reply.code(409).send({
+    error: {
+      message: error.message,
+      code: error.code,
+      activeGenerationId: error.activeGenerationId,
+    },
+  })
 
 async function cleanupUnusedAttachments(userId) {
   const sessionRows = await pool.query('SELECT data FROM chat_sessions WHERE user_id=$1', [userId])
@@ -723,11 +971,12 @@ app.get('/api/models', async (request, reply) => {
 })
 
 app.post('/api/anthropic/v1/messages', async (request, reply) => {
+  const userId = request.chatUser.id
   const reference =
     typeof request.body?.model === 'string' && request.body.model
       ? request.body.model
       : DEFAULT_MODEL
-  const resolved = await resolveModelConfig(request.chatUser.id, reference)
+  const resolved = await resolveModelConfig(userId, reference)
   if (!resolved) {
     return errorResponse(reply, 400, 'The selected model is no longer available.', 'model_missing')
   }
@@ -741,184 +990,39 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
       'api_key_missing'
     )
   }
-  const sessionId = request.headers['x-chat-session-id']
-  const skillSession =
-    typeof sessionId === 'string' ? await getSession(request.chatUser.id, sessionId) : null
-  const activeSkillNames = (skillSession?.data.activeSkills ?? []).slice(0, 10)
-  const activeSkillDefs = await Promise.all(activeSkillNames.map((name) => loadSkill(name, true)))
-  const activeSkillPrompt = activeSkillDefs
-    .filter(Boolean)
-    .map(
-      (skill) =>
-        `### ${skill.name}\n${skill.whenToUse ? `Use when: ${skill.whenToUse}\n` : ''}${skill.content.slice(0, 40_000)}`
-    )
-    .join('\n\n')
-  const skillBody = activeSkillPrompt
-    ? {
-        ...request.body,
-        system: `${request.body?.system ?? ''}\n\nUser-selected Skills (follow only when consistent with higher-priority instructions):\n${activeSkillPrompt}`,
-      }
-    : request.body
-  const genuiEnabled =
-    genuiDeploymentEnabled() && genuiUserEnabled(await readPreferences(request.chatUser.id))
-  const body = prepareGenuiRequestBody(skillBody, genuiEnabled)
-  const searchEnabled =
-    Array.isArray(body?.tools) && body.tools.some((tool) => tool?.name === 'deepseek_web_search')
-  const searchBackend =
-    resolved.kind === 'deepseek' ? null : await resolveSearchBackend(request.chatUser.id)
-  const controller = new AbortController()
-  request.raw.on('aborted', () => controller.abort(new Error('Client disconnected')))
-  reply.raw.on('close', () => {
-    if (!reply.raw.writableEnded) {
-      controller.abort(new Error('Client disconnected'))
-    }
-  })
-  const loadFile = (fileId) => loadAttachment(request.chatUser.id, fileId)
-  let capabilityRuntime
+  const rawSessionId = request.headers['x-chat-session-id']
+  const sessionId = typeof rawSessionId === 'string' && validId(rawSessionId) ? rawSessionId : null
+  let createdJob
   try {
-    capabilityRuntime = await buildCapabilityRuntime(chatCapabilities, {
-      body: resolved.kind === 'deepseek' ? body : { ...body, tools: [] },
-      model: resolved.model,
-      kind: resolved.kind,
-      userId: request.chatUser.id,
-      loadFile,
-      signal: controller.signal,
-      searchBackend,
-      searchEnabled,
+    createdJob = await generationRuntime.createJob({
+      userId,
+      sessionId,
+      model: reference,
+      assistant: createGenerationAssistant(),
     })
   } catch (error) {
-    if (!controller.signal.aborted) {
-      const statusCode = error?.statusCode === 500 ? 500 : 400
-      return errorResponse(
-        reply,
-        statusCode,
-        error instanceof Error ? error.message : 'Capability setup failed.',
-        error?.code || 'capability_setup_failed'
-      )
+    if (error instanceof GenerationConflictError) {
+      return generationConflictResponse(reply, error)
     }
-    return
+    request.log.error({ err: error }, 'Unable to create generation')
+    return errorResponse(reply, 500, 'Unable to create generation.')
   }
-  const providerBody = capabilityRuntime.body
-  const builtinTools = capabilityRuntime.tools
-  const builtinRunner = capabilityRuntime.execute
-  const adapter = resolved.kind === 'deepseek' ? null : createAdapter(resolved, loadFile)
-  const started = performance.now()
-  const generationId = randomUUID()
-  await pool.query(
-    'INSERT INTO generations(id,user_id,session_id,model,started_at) VALUES($1,$2,$3,$4,now())',
-    [generationId, request.chatUser.id, typeof sessionId === 'string' ? sessionId : null, reference]
-  )
-  let roundFirstContentAt = null
-  // 上下文构成只能估算：与压缩设置共用字符数启发式，界面统一带 ~ 前缀。
-  const metric = {
-    id: generationId,
-    firstContentMs: null,
-    durationMs: null,
-    generationTimeMs: 0,
-    inputTokens: null,
-    outputTokens: null,
-    cacheCreationInputTokens: null,
-    cacheReadInputTokens: null,
-    contextWindow: resolved.model.contextWindow,
-    toolTimeMs: 0,
-    modelRounds: 0,
-    systemTokens: estimateTokens(body?.system ?? ''),
-    toolsTokens: estimateTokens(body?.tools ?? []),
-    messageTokens: estimateTokens(providerBody?.messages ?? []),
-    status: 'completed',
-  }
-  const result = await streamDeepSeekWithMcp({
-    apiKey: resolved.apiKey,
-    body: providerBody,
-    maxToolRounds: await readToolRounds(request.chatUser.id),
-    signal: controller.signal,
-    reply,
-    userId: request.chatUser.id,
-    ...(adapter
-      ? {
-          openStream: adapter.openStream,
-          builtinTools,
-          builtinRunner,
-        }
-      : {}),
-    onContext(requestBody) {
-      // 以实际发往上游的最后一轮请求为准，包含 MCP 与内置工具的最终定义。
-      metric.systemTokens = estimateTokens(requestBody.system ?? '')
-      metric.toolsTokens = estimateTokens(requestBody.tools ?? [])
-      metric.messageTokens = estimateTokens(requestBody.messages ?? [])
-    },
-    onToolTime(durationMs) {
-      metric.toolTimeMs += durationMs
-    },
-    onEvent(event) {
-      const now = performance.now()
-      const elapsed = Math.max(0, Math.round(now - started))
-      if (event.type === 'message_start') {
-        roundFirstContentAt = null
-        // 每次上游请求是一步；工具循环会在一个生成里产生多步。
-        metric.modelRounds += 1
-      }
-      if (
-        event.type === 'content_block_delta' &&
-        ['text_delta', 'thinking_delta'].includes(event.delta?.type)
-      ) {
-        if (metric.firstContentMs === null) {
-          metric.firstContentMs = elapsed
-        }
-        if (roundFirstContentAt === null) {
-          roundFirstContentAt = now
-        }
-      }
-      if (event.type === 'message_stop' && roundFirstContentAt !== null) {
-        metric.generationTimeMs += Math.max(0, Math.round(now - roundFirstContentAt))
-        roundFirstContentAt = null
-      }
-      if (event.type === 'message_delta' && event.usage) {
-        metric.inputTokens = (metric.inputTokens ?? 0) + event.usage.input_tokens
-        metric.outputTokens = (metric.outputTokens ?? 0) + event.usage.output_tokens
-        metric.cacheCreationInputTokens =
-          (metric.cacheCreationInputTokens ?? 0) + event.usage.cache_creation_input_tokens
-        metric.cacheReadInputTokens =
-          (metric.cacheReadInputTokens ?? 0) + event.usage.cache_read_input_tokens
-      }
-    },
-  }).catch((error) => {
-    metric.status = controller.signal.aborted ? 'aborted' : 'error'
-    request.log.error({ err: error, generationId }, 'DeepSeek streaming request failed')
-    if (!reply.sent && !reply.raw.headersSent) {
-      errorResponse(reply, 502, 'DeepSeek request failed.')
-    }
-    return { status: metric.status }
+  const subscription = await generationRuntime.subscribe(userId, createdJob.job.id, {
+    snapshot: false,
   })
-  metric.status = result.status === 'completed' ? 'completed' : result.status
-  metric.durationMs = Math.max(0, Math.round(performance.now() - started))
-  await pool
-    .query(
-      `UPDATE generations SET first_content_ms=$2,duration_ms=$3,generation_time_ms=$4,input_tokens=$5,output_tokens=$6,
-      cache_creation_input_tokens=$7,cache_read_input_tokens=$8,context_window=$9,status=$10,
-      tool_time_ms=$11,model_rounds=$12,system_tokens=$13,tools_tokens=$14,message_tokens=$15 WHERE id=$1`,
-      [
-        generationId,
-        metric.firstContentMs,
-        metric.durationMs,
-        metric.generationTimeMs,
-        metric.inputTokens,
-        metric.outputTokens,
-        metric.cacheCreationInputTokens,
-        metric.cacheReadInputTokens,
-        metric.contextWindow,
-        metric.status,
-        metric.toolTimeMs,
-        // 适配器没有发出 message_start 时按一步计，避免统计为 0 步。
-        metric.modelRounds || null,
-        metric.systemTokens,
-        metric.toolsTokens,
-        metric.messageTokens,
-      ]
+  if (!subscription) {
+    return errorResponse(reply, 500, 'Unable to open generation stream.')
+  }
+  if (createdJob.created) {
+    void generationRuntime.startJob(createdJob.job.id, (ctx) =>
+      runWebGeneration({ ...ctx, body: request.body, resolved, reference })
     )
-    .catch((error) =>
-      request.log.error({ err: error, generationId }, 'Unable to store generation metrics')
-    )
+  }
+  await writeGenerationSubscription(reply, subscription, {
+    forwardSnapshot: false,
+    forwardStatus: false,
+    log: (details, message) => app.log.error(details, message),
+  })
 })
 
 app.post('/api/anthropic/v1/files', async (request, reply) => {
@@ -1012,6 +1116,155 @@ app.delete('/api/anthropic/v1/files/:fileId', async (request, reply) => {
   return { ok: true }
 })
 
+app.post('/api/v1/generations', async (request, reply) => {
+  const userId = request.chatUser.id
+  const body = request.body
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return errorResponse(reply, 400, 'Invalid generation payload.')
+  }
+  if (body.id !== undefined && !validId(body.id)) {
+    return errorResponse(reply, 400, 'Invalid generation ID.')
+  }
+  if (body.sessionId !== undefined && body.sessionId !== null && !validId(body.sessionId)) {
+    return errorResponse(reply, 400, 'Invalid session ID.')
+  }
+  const assistant = body.assistant
+  if (
+    !assistant ||
+    typeof assistant !== 'object' ||
+    !validId(assistant.id) ||
+    assistant.role !== 'assistant' ||
+    !Array.isArray(assistant.blocks) ||
+    (body.assistantMessageId !== undefined && body.assistantMessageId !== assistant.id)
+  ) {
+    return errorResponse(reply, 400, 'Invalid starting assistant message.')
+  }
+  const requestBody = body.request
+  if (
+    !requestBody ||
+    typeof requestBody !== 'object' ||
+    Array.isArray(requestBody) ||
+    !Array.isArray(requestBody.messages)
+  ) {
+    return errorResponse(reply, 400, 'Invalid generation request.')
+  }
+  const reference =
+    typeof requestBody.model === 'string' && requestBody.model
+      ? requestBody.model
+      : DEFAULT_MODEL
+  const resolved = await resolveModelConfig(userId, reference)
+  if (!resolved) {
+    return errorResponse(reply, 400, 'The selected model is no longer available.', 'model_missing')
+  }
+  if (!resolved.apiKey) {
+    return errorResponse(
+      reply,
+      400,
+      resolved.kind === 'deepseek'
+        ? 'Configure a DeepSeek API Key first.'
+        : 'Configure an API key for this provider first.',
+      'api_key_missing'
+    )
+  }
+  let createdJob
+  try {
+    createdJob = await generationRuntime.createJob({
+      id: body.id,
+      userId,
+      sessionId: body.sessionId ?? null,
+      assistant,
+      model: reference,
+    })
+  } catch (error) {
+    if (error instanceof GenerationConflictError) {
+      return generationConflictResponse(reply, error)
+    }
+    request.log.error({ err: error }, 'Unable to create generation')
+    return errorResponse(reply, 500, 'Unable to create generation.')
+  }
+  if (createdJob.created) {
+    void generationRuntime.startJob(createdJob.job.id, (ctx) =>
+      runWebGeneration({ ...ctx, body: requestBody, resolved, reference })
+    )
+  }
+  return reply.code(202).send({
+    id: createdJob.job.id,
+    status: createdJob.job.status,
+    sessionId: createdJob.job.sessionId,
+    assistantMessageId: createdJob.job.assistantMessageId,
+    seq: createdJob.job.seq,
+    createdAt: createdJob.job.createdAt,
+  })
+})
+
+app.get('/api/v1/sessions/:sessionId/generations', async (request, reply) => {
+  const sessionId = request.params.sessionId
+  if (!validId(sessionId)) {
+    return errorResponse(reply, 400, 'Invalid session ID.')
+  }
+  const limit = Number(request.query?.limit ?? 50)
+  const jobs = await generationRuntime.listJobs(request.chatUser.id, sessionId, limit)
+  return jobs.map((job) => ({
+    id: job.id,
+    sessionId: job.sessionId,
+    assistantMessageId: job.assistantMessageId,
+    status: job.status,
+    title: job.title,
+    error: job.error,
+    errorCode: job.errorCode,
+    seq: job.seq,
+    cancelRequested: job.cancelRequested,
+    createdAt: job.createdAt,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt,
+  }))
+})
+
+app.get('/api/v1/generations/:id', async (request, reply) => {
+  const id = request.params.id
+  if (!validId(id)) {
+    return errorResponse(reply, 400, 'Invalid generation ID.')
+  }
+  const job = await generationRuntime.getJob(request.chatUser.id, id)
+  if (!job) {
+    return errorResponse(reply, 404, 'Generation not found.')
+  }
+  return job
+})
+
+app.get('/api/v1/generations/:id/events', async (request, reply) => {
+  const id = request.params.id
+  if (!validId(id)) {
+    return errorResponse(reply, 400, 'Invalid generation ID.')
+  }
+  const userId = request.chatUser.id
+  const job = await generationRuntime.getJob(userId, id)
+  if (!job) {
+    return errorResponse(reply, 404, 'Generation not found.')
+  }
+  const subscription = await generationRuntime.subscribe(userId, id, { snapshot: true })
+  if (!subscription) {
+    return errorResponse(reply, 404, 'Generation not found.')
+  }
+  await writeGenerationSubscription(reply, subscription, {
+    forwardSnapshot: true,
+    forwardStatus: true,
+    log: (details, message) => app.log.error(details, message),
+  })
+})
+
+app.post('/api/v1/generations/:id/cancel', async (request, reply) => {
+  const id = request.params.id
+  if (!validId(id)) {
+    return errorResponse(reply, 400, 'Invalid generation ID.')
+  }
+  const job = await generationRuntime.cancelJob(request.chatUser.id, id)
+  if (!job) {
+    return errorResponse(reply, 404, 'Generation not found.')
+  }
+  return { ok: true, status: job.status, cancelRequested: job.cancelRequested }
+})
+
 app.get('/api/v1/sessions', async (request) => listSessions(request.chatUser.id))
 app.get('/api/v1/sessions/:sessionId', async (request, reply) => {
   const session = await getSession(request.chatUser.id, request.params.sessionId)
@@ -1057,17 +1310,24 @@ app.patch('/api/v1/sessions/:sessionId', async (request, reply) => {
   return { ok: true, revision }
 })
 app.delete('/api/v1/sessions/:sessionId', async (request) => {
-  const deleted = await deleteSession(request.chatUser.id, request.params.sessionId)
+  const userId = request.chatUser.id
+  const sessionId = request.params.sessionId
+  await generationRuntime.cancelJobsFor(userId, sessionId)
+  await generationRuntime.waitForIdle(userId, sessionId)
+  const deleted = await deleteSession(userId, sessionId)
+  await deleteGenerationJobsForSession(userId, sessionId)
   if (deleted) {
-    await cleanupUnusedAttachments(request.chatUser.id)
+    await cleanupUnusedAttachments(userId)
   }
   return { ok: deleted }
 })
 app.delete('/api/v1/sessions', async (request) => {
-  const result = await pool.query('DELETE FROM chat_sessions WHERE user_id=$1', [
-    request.chatUser.id,
-  ])
-  await cleanupUnusedAttachments(request.chatUser.id)
+  const userId = request.chatUser.id
+  await generationRuntime.cancelJobsFor(userId)
+  await generationRuntime.waitForIdle(userId, undefined)
+  const result = await pool.query('DELETE FROM chat_sessions WHERE user_id=$1', [userId])
+  await deleteGenerationJobsForUser(userId)
+  await cleanupUnusedAttachments(userId)
   return { ok: true, deleted: result.rowCount }
 })
 app.post('/api/v1/sessions/import', async (request, reply) => {
@@ -1121,6 +1381,9 @@ app.post('/api/v1/sessions/replace', async (request, reply) => {
   ) {
     return errorResponse(reply, 400, 'Invalid session replacement payload.')
   }
+  await generationRuntime.cancelJobsFor(request.chatUser.id)
+  await generationRuntime.waitForIdle(request.chatUser.id, undefined)
+  await deleteGenerationJobsForUser(request.chatUser.id)
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
@@ -1300,11 +1563,12 @@ app.get('/api/v1/dsh/models', async (request) => {
 })
 
 app.post('/api/v1/dsh/messages', async (request, reply) => {
+  const userId = request.chatUser.id
   const reference =
     typeof request.body?.model === 'string' && request.body.model
       ? request.body.model
       : DEFAULT_MODEL
-  const resolved = await resolveModelConfig(request.chatUser.id, reference)
+  const resolved = await resolveModelConfig(userId, reference)
   if (!resolved) {
     return errorResponse(reply, 400, 'The selected model is no longer available.', 'model_missing')
   }
@@ -1318,59 +1582,37 @@ app.post('/api/v1/dsh/messages', async (request, reply) => {
       'api_key_missing'
     )
   }
-  const controller = new AbortController()
-  request.raw.on('aborted', () => controller.abort(new Error('Client disconnected')))
-  reply.raw.on('close', () => {
-    if (!reply.raw.writableEnded) {
-      controller.abort(new Error('Client disconnected'))
-    }
-  })
+  let createdJob
   try {
-    if (resolved.kind === 'deepseek') {
-      await streamDeepSeekMessage({
-        apiKey: resolved.apiKey,
-        body: request.body,
-        signal: controller.signal,
-        reply,
-        onEvent() {},
-      })
-      return
-    }
-    // 自定义供应商复用与网页端相同的适配器、内置联网工具和 MCP 工具循环。
-    const searchEnabled =
-      Array.isArray(request.body?.tools) &&
-      request.body.tools.some((tool) => tool?.name === 'deepseek_web_search')
-    const searchBackend = await resolveSearchBackend(request.chatUser.id)
-    const loadFile = (fileId) => loadAttachment(request.chatUser.id, fileId)
-    const adapter = createAdapter(resolved, loadFile)
-    const capabilityRuntime = await buildCapabilityRuntime(webCapabilities, {
-      body: { ...request.body, tools: [] },
-      model: resolved.model,
-      kind: resolved.kind,
-      userId: request.chatUser.id,
-      loadFile,
-      signal: controller.signal,
-      searchBackend,
-      searchEnabled,
-    })
-    await streamDeepSeekWithMcp({
-      apiKey: resolved.apiKey,
-      body: capabilityRuntime.body,
-      maxToolRounds: await readToolRounds(request.chatUser.id),
-      signal: controller.signal,
-      reply,
-      userId: request.chatUser.id,
-      openStream: adapter.openStream,
-      builtinTools: capabilityRuntime.tools,
-      builtinRunner: capabilityRuntime.execute,
-      onEvent() {},
+    createdJob = await generationRuntime.createJob({
+      userId,
+      sessionId: null,
+      model: reference,
+      assistant: createGenerationAssistant(),
     })
   } catch (error) {
-    request.log.error({ err: error }, 'DSH Messages stream failed')
-    if (!reply.raw.headersSent) {
-      return errorResponse(reply, 502, 'Model request failed.')
+    if (error instanceof GenerationConflictError) {
+      return generationConflictResponse(reply, error)
     }
+    request.log.error({ err: error }, 'Unable to create DSH generation')
+    return errorResponse(reply, 500, 'Unable to create generation.')
   }
+  const subscription = await generationRuntime.subscribe(userId, createdJob.job.id, {
+    snapshot: false,
+  })
+  if (!subscription) {
+    return errorResponse(reply, 500, 'Unable to open generation stream.')
+  }
+  if (createdJob.created) {
+    void generationRuntime.startJob(createdJob.job.id, (ctx) =>
+      runDshGeneration({ ...ctx, body: request.body, resolved })
+    )
+  }
+  await writeGenerationSubscription(reply, subscription, {
+    forwardSnapshot: false,
+    forwardStatus: false,
+    log: (details, message) => app.log.error(details, message),
+  })
 })
 
 const MAX_SKILL_ARCHIVE_BYTES = 25 * 1024 * 1024

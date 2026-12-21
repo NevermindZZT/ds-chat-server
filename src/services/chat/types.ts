@@ -79,6 +79,10 @@ export type AssistantMessage = MessageBranch & {
   id: string
   role: 'assistant'
   createdAt: number
+  /** Background generation job this reply belongs to; survives page reloads. */
+  generationId?: string
+  /** Last stream sequence applied locally, used to choose the fresher cached copy. */
+  generationSeq?: number
   /** 本轮结束（完成、停止或出错）的时间；旧数据缺省，界面不显示结束时间。 */
   endedAt?: number
   /** 未记录模型时为 null，续写使用当前默认模型。 */

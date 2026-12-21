@@ -162,6 +162,28 @@ export async function initializeDatabase() {
       status TEXT NOT NULL DEFAULT 'running'
     );
     CREATE INDEX IF NOT EXISTS generations_session_idx ON generations(user_id, session_id, started_at DESC);
+    CREATE TABLE IF NOT EXISTS generation_jobs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      session_id TEXT,
+      assistant_message_id TEXT,
+      model TEXT,
+      status TEXT NOT NULL DEFAULT 'queued',
+      title TEXT,
+      assistant TEXT,
+      error TEXT,
+      error_code TEXT,
+      seq INTEGER NOT NULL DEFAULT 0,
+      cancel_requested INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      started_at TEXT,
+      finished_at TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS generation_jobs_active_session_idx
+      ON generation_jobs(user_id, session_id)
+      WHERE session_id IS NOT NULL AND status IN ('queued','running');
+    CREATE INDEX IF NOT EXISTS generation_jobs_session_idx
+      ON generation_jobs(user_id, session_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS model_providers (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       provider_id TEXT NOT NULL,
@@ -504,6 +526,143 @@ export async function deleteSession(userId, sessionId) {
     [userId, sessionId]
   )
   return rowCount > 0
+}
+
+const parseGenerationJob = (row) => {
+  if (!row) {
+    return null
+  }
+  let assistant = row.assistant
+  if (typeof assistant === 'string') {
+    try {
+      assistant = JSON.parse(assistant)
+    } catch {
+      assistant = null
+    }
+  }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    sessionId: row.session_id,
+    assistantMessageId: row.assistant_message_id,
+    model: row.model,
+    status: row.status,
+    title: row.title,
+    assistant,
+    error: row.error,
+    errorCode: row.error_code,
+    seq: Number(row.seq ?? 0),
+    cancelRequested: Boolean(row.cancel_requested),
+    createdAt: row.created_at,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+  }
+}
+
+export async function createGenerationJobRecord(job) {
+  const result = await pool.query(
+    `INSERT INTO generation_jobs
+       (id,user_id,session_id,assistant_message_id,model,status,assistant,created_at)
+     VALUES($1,$2,$3,$4,$5,'queued',$6,now())
+     ON CONFLICT(id) DO NOTHING`,
+    [
+      job.id,
+      job.userId,
+      job.sessionId ?? null,
+      job.assistantMessageId ?? null,
+      job.model ?? null,
+      JSON.stringify(job.assistant ?? null),
+    ]
+  )
+  return result.rowCount > 0
+}
+
+export async function getGenerationJobRecord(userId, id) {
+  const { rows } = await pool.query(
+    'SELECT * FROM generation_jobs WHERE id=$1 AND user_id=$2',
+    [id, userId]
+  )
+  return parseGenerationJob(rows[0])
+}
+
+export async function getGenerationJobRecordById(id) {
+  const { rows } = await pool.query('SELECT * FROM generation_jobs WHERE id=$1', [id])
+  return parseGenerationJob(rows[0])
+}
+
+export async function findActiveGenerationJob(userId, sessionId) {
+  const { rows } = await pool.query(
+    `SELECT * FROM generation_jobs
+     WHERE user_id=$1 AND session_id=$2 AND status IN ('queued','running')
+     ORDER BY created_at DESC LIMIT 1`,
+    [userId, sessionId]
+  )
+  return parseGenerationJob(rows[0])
+}
+
+export async function listGenerationJobRecords(userId, sessionId, limit = 50) {
+  const { rows } = await pool.query(
+    `SELECT * FROM generation_jobs
+     WHERE user_id=$1 AND session_id=$2
+     ORDER BY created_at DESC LIMIT $3`,
+    [userId, sessionId, Math.min(Math.max(Number(limit) || 50, 1), 200)]
+  )
+  return rows.map(parseGenerationJob)
+}
+
+export async function listActiveGenerationJobs() {
+  const { rows } = await pool.query(
+    "SELECT * FROM generation_jobs WHERE status IN ('queued','running') ORDER BY created_at"
+  )
+  return rows.map(parseGenerationJob)
+}
+
+export async function markGenerationJobRunning(id) {
+  const { rows } = await pool.query(
+    `UPDATE generation_jobs SET status='running', started_at=coalesce(started_at,now())
+     WHERE id=$1 AND status='queued' RETURNING *`,
+    [id]
+  )
+  return parseGenerationJob(rows[0])
+}
+
+export async function updateGenerationJobSnapshot(id, { assistant, seq, title }) {
+  await pool.query(
+    `UPDATE generation_jobs
+     SET assistant=$2, seq=$3, title=coalesce($4,title)
+     WHERE id=$1 AND status IN ('queued','running') AND seq <= $3`,
+    [id, JSON.stringify(assistant), seq, title ?? null]
+  )
+}
+
+export async function markGenerationJobCancellation(id) {
+  await pool.query('UPDATE generation_jobs SET cancel_requested=1 WHERE id=$1', [id])
+}
+
+export async function finishGenerationJobRecord(
+  id,
+  { status, assistant, error, errorCode, title, seq }
+) {
+  const { rows } = await pool.query(
+    `UPDATE generation_jobs
+     SET status=$2, assistant=$3, error=$4, error_code=$5, title=coalesce($6,title),
+         seq=$7, finished_at=now()
+     WHERE id=$1 AND status IN ('queued','running')
+     RETURNING *`,
+    [id, status, JSON.stringify(assistant), error ?? null, errorCode ?? null, title ?? null, seq]
+  )
+  return parseGenerationJob(rows[0])
+}
+
+export async function deleteGenerationJobsForSession(userId, sessionId) {
+  await pool.query('DELETE FROM generation_jobs WHERE user_id=$1 AND session_id=$2', [
+    userId,
+    sessionId,
+  ])
+}
+
+export async function deleteGenerationJobsForUser(userId) {
+  await pool.query('DELETE FROM generation_jobs WHERE user_id=$1', [userId])
 }
 
 /** 进程退出前把 WAL 合并回主库，保证备份/停止容器后数据完整。 */

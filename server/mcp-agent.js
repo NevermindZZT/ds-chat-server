@@ -8,7 +8,6 @@ const FILES_BETA = 'files-api-2025-04-14'
 const readToolRoundLimit = (value) => normalizeToolRounds(value) ?? defaultToolRounds()
 const MAX_TOOL_ERROR_CHARS = 4_000
 const MAX_TOOL_RESULT_CHARS = 60_000
-const MAX_ERROR_EVENT_CHARS = 8_192
 const MCP_ACTIVITY_INDEX_START = 1_000_000
 const IMAGE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
 const LINE_BREAK = /\r\n|\r|\n/g
@@ -443,66 +442,6 @@ function toolResultBlock(toolUse, result) {
   }
 }
 
-async function writeRaw(raw, text, signal) {
-  if (!raw.writable) {
-    throw new Error('Client connection is closed.')
-  }
-  if (raw.write(text)) {
-    return
-  }
-
-  await new Promise((resolve, reject) => {
-    const cleanup = () => {
-      raw.removeListener('drain', onDrain)
-      raw.removeListener('close', onClose)
-      signal?.removeEventListener('abort', onAbort)
-    }
-    const onDrain = () => {
-      cleanup()
-      resolve()
-    }
-    const onClose = () => {
-      cleanup()
-      reject(new Error('Client connection is closed.'))
-    }
-    const onAbort = () => {
-      cleanup()
-      reject(signal?.reason ?? new Error('DeepSeek request aborted.'))
-    }
-    raw.once('drain', onDrain)
-    raw.once('close', onClose)
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
-function encodeSseFrame(eventName, data) {
-  const lines = []
-  if (eventName && eventName !== 'message') {
-    lines.push(`event: ${eventName}`)
-  }
-  const text = typeof data === 'string' ? data : JSON.stringify(data)
-  for (const line of text.split(/\r\n|\r|\n/)) {
-    lines.push(`data: ${line}`)
-  }
-  return `${lines.join('\n')}\n\n`
-}
-
-async function writeSseFrame(raw, eventName, data, signal) {
-  await writeRaw(raw, encodeSseFrame(eventName, data), signal)
-}
-
-function beginBrowserStream(reply, upstream) {
-  const requestId = upstream.headers.get('x-ds-request-id')
-  reply.hijack()
-  reply.raw.writeHead(upstream.status, {
-    'content-type': upstream.headers.get('content-type') ?? 'text/event-stream; charset=utf-8',
-    'cache-control': 'no-cache, no-transform',
-    connection: 'keep-alive',
-    'x-accel-buffering': 'no',
-    ...(requestId ? { 'x-ds-request-id': requestId } : {}),
-  })
-}
-
 async function openDeepSeekStream(apiKey, body, signal) {
   const hasFiles = body.messages?.some(
     (message) =>
@@ -533,39 +472,11 @@ async function openDeepSeekStream(apiKey, body, signal) {
   return { response }
 }
 
-async function sendPreStreamError(reply, status, message, code) {
-  reply.code(status).type('application/json').send({ error: { message, code } })
-}
-
-async function sendStreamError(reply, message, signal) {
-  if (signal?.aborted) {
-    if (reply.raw.writable) {
-      reply.raw.end()
-    }
-    return
-  }
-  if (!reply.raw.writable) {
-    return
-  }
-  const safeMessage = String(message).slice(0, MAX_ERROR_EVENT_CHARS)
-  try {
-    await writeSseFrame(reply.raw, 'error', {
-      type: 'error',
-      error: { type: 'api_error', message: safeMessage },
-    })
-  } catch {
-    // The browser may disconnect while the error is being sent.
-  }
-  if (reply.raw.writable) {
-    reply.raw.end()
-  }
-}
-
 async function streamOneRound({
   openStream,
   body,
   signal,
-  reply,
+  output,
   onEvent,
   startBrowserStream,
   includeTools,
@@ -577,7 +488,7 @@ async function streamOneRound({
   }
   const upstream = opened.response
   if (startBrowserStream()) {
-    beginBrowserStream(reply, upstream)
+    output.begin(upstream)
   }
 
   const blockStates = new Map()
@@ -596,13 +507,13 @@ async function streamOneRound({
       try {
         event = JSON.parse(frame.data)
       } catch {
-        await writeSseFrame(reply.raw, frame.event, frame.data, signal)
+        await output.write(frame.event, frame.data, signal)
         continue
       }
       callMetrics(onEvent, event)
 
       if (frame.event === 'error' || event.type === 'error' || (event.error && !event.type)) {
-        await writeSseFrame(reply.raw, frame.event, event, signal)
+        await output.write(frame.event, event, signal)
         apiError = event.error?.message ?? 'DeepSeek streaming request failed.'
         break
       }
@@ -610,7 +521,7 @@ async function streamOneRound({
       switch (event.type) {
         case 'content_block_start': {
           if (!Number.isSafeInteger(event.index) || !isRecord(event.content_block)) {
-            await writeSseFrame(reply.raw, frame.event, event, signal)
+            await output.write(frame.event, event, signal)
             break
           }
           const block = { ...event.content_block }
@@ -627,7 +538,7 @@ async function streamOneRound({
               state.inputError = 'The model returned an invalid MCP tool call.'
             }
           } else {
-            await writeSseFrame(reply.raw, frame.event, event, signal)
+            await output.write(frame.event, event, signal)
           }
           break
         }
@@ -655,7 +566,7 @@ async function streamOneRound({
               break
             }
           }
-          await writeSseFrame(reply.raw, frame.event, event, signal)
+          await output.write(frame.event, event, signal)
           break
         }
         case 'content_block_stop': {
@@ -672,8 +583,7 @@ async function streamOneRound({
               const rest = flushTextSanitizer(state.sanitizer)
               if (rest) {
                 appendBlockDelta(state.block, { type: 'text_delta', text: rest })
-                await writeSseFrame(
-                  reply.raw,
+                await output.write(
                   'message',
                   {
                     type: 'content_block_delta',
@@ -684,7 +594,7 @@ async function streamOneRound({
                 )
               }
             }
-            await writeSseFrame(reply.raw, frame.event, event, signal)
+            await output.write(frame.event, event, signal)
           }
           break
         }
@@ -700,7 +610,7 @@ async function streamOneRound({
           }
           // Internal client-tool turns are not displayed as completed answers.
           if (stopReason !== 'tool_use') {
-            await writeSseFrame(reply.raw, frame.event, event, signal)
+            await output.write(frame.event, event, signal)
           }
           break
         case 'message_stop': {
@@ -709,12 +619,12 @@ async function streamOneRound({
             (state) => state.block.type === 'tool_use'
           )
           if (stopReason !== 'tool_use' || !hasToolUse) {
-            await writeSseFrame(reply.raw, frame.event, event, signal)
+            await output.write(frame.event, event, signal)
           }
           break
         }
         default:
-          await writeSseFrame(reply.raw, frame.event, event, signal)
+          await output.write(frame.event, event, signal)
           break
       }
 
@@ -857,13 +767,14 @@ async function runToolCalls({
   return results
 }
 
-const writeActivityBlock = (reply, index, contentBlock, signal) =>
-  writeSseFrame(
-    reply.raw,
+const writeActivityBlock = async (output, index, contentBlock, signal) => {
+  await output.write(
     'message',
     { type: 'content_block_start', index, content_block: contentBlock },
     signal
-  ).then(() => writeSseFrame(reply.raw, 'message', { type: 'content_block_stop', index }, signal))
+  )
+  await output.write('message', { type: 'content_block_stop', index }, signal)
+}
 
 /**
  * 把内置联网工具与 MCP 工具的执行结果显示给浏览器：
@@ -871,7 +782,7 @@ const writeActivityBlock = (reply, index, contentBlock, signal) =>
  * 复用现有的来源卡片与历史展示，不影响模型上下文。
  */
 async function writeToolActivityBlocks({
-  reply,
+  output,
   toolUses,
   toolResults,
   qualifiedNames,
@@ -891,7 +802,7 @@ async function writeToolActivityBlocks({
       if (toolUse.block.name === 'web_search') {
         const queries = typeof input.query === 'string' && input.query ? [input.query] : []
         await writeActivityBlock(
-          reply,
+          output,
           index++,
           {
             type: 'server_tool_use',
@@ -917,7 +828,7 @@ async function writeToolActivityBlocks({
               encrypted_content: '',
             }))
         await writeActivityBlock(
-          reply,
+          output,
           index++,
           {
             type: 'web_search_tool_result',
@@ -932,7 +843,7 @@ async function writeToolActivityBlocks({
         )
       } else if (toolUse.block.name === 'read_url') {
         await writeActivityBlock(
-          reply,
+          output,
           index++,
           {
             type: 'server_tool_use',
@@ -958,7 +869,7 @@ async function writeToolActivityBlocks({
               published_at: null,
             }
         await writeActivityBlock(
-          reply,
+          output,
           index++,
           {
             type: 'web_fetch_tool_result',
@@ -970,7 +881,7 @@ async function writeToolActivityBlocks({
         )
       } else {
         await writeActivityBlock(
-          reply,
+          output,
           index++,
           {
             type: 'mcp_tool_activity',
@@ -988,7 +899,7 @@ async function writeToolActivityBlocks({
     const qualifiedName = qualifiedNames.get(toolUse.block.name)
     const metadata = qualifiedName ? byQualifiedName.get(qualifiedName) : undefined
     await writeActivityBlock(
-      reply,
+      output,
       index++,
       {
         type: 'mcp_tool_activity',
@@ -1015,19 +926,19 @@ async function writeToolActivityBlocks({
  * @param {string} options.apiKey - DeepSeek API key.
  * @param {object} options.body - Anthropic-compatible Messages request body.
  * @param {AbortSignal} [options.signal] - Cancellation signal for fetches and MCP calls.
- * @param {import('fastify').FastifyReply} options.reply - Fastify reply to stream to.
+ * @param {object} options.output - SSE output: either an HTTP reply adapter or a detached job sink.
  * @param {string} options.userId - Authenticated user whose enabled MCP tools may be used.
  * @param {(event: object) => void} [options.onEvent] - Best-effort callback for every parsed DeepSeek SSE event, including internal tool rounds.
  * @param {(durationMs: number) => void} [options.onToolTime] - Best-effort callback with each tool execution's wall time.
  * @param {(requestBody: object) => void} [options.onContext] - Best-effort callback with each upstream request body, for context-size accounting.
  * @param {number} [options.maxToolRounds] - Tool rounds allowed for this answer; defaults to the user setting or deployment default.
- * @returns {Promise<{status: 'completed' | 'aborted' | 'error'}>}
+ * @returns {Promise<{status: 'completed' | 'aborted' | 'error', error?: {status: number, message: string, code?: string}}>}
  */
 export async function streamDeepSeekWithMcp({
   apiKey,
   body,
   signal,
-  reply,
+  output,
   userId,
   onEvent,
   onToolTime,
@@ -1053,15 +964,15 @@ export async function streamDeepSeekWithMcp({
     if (signal?.aborted) {
       return { status: 'aborted' }
     }
-    await sendPreStreamError(
-      reply,
-      502,
+    const message =
       error instanceof Error
         ? `MCP tool discovery failed: ${error.message}`
-        : 'MCP tool discovery failed.',
-      'mcp_tool_discovery_failed'
-    )
-    return { status: 'error' }
+        : 'MCP tool discovery failed.'
+    await output.preStreamError(502, message, 'mcp_tool_discovery_failed')
+    return {
+      status: 'error',
+      error: { status: 502, message, code: 'mcp_tool_discovery_failed' },
+    }
   }
   if (signal?.aborted) {
     return { status: 'aborted' }
@@ -1098,8 +1009,8 @@ export async function streamDeepSeekWithMcp({
 
   for (;;) {
     if (signal?.aborted) {
-      if (streamStarted && reply.raw.writable) {
-        reply.raw.end()
+      if (streamStarted) {
+        output.end()
       }
       return { status: 'aborted' }
     }
@@ -1124,7 +1035,7 @@ export async function streamDeepSeekWithMcp({
         openStream: open,
         body: requestBody,
         signal,
-        reply,
+        output,
         onEvent,
         includeTools,
         usageTotals,
@@ -1138,45 +1049,35 @@ export async function streamDeepSeekWithMcp({
       })
     } catch (error) {
       if (signal?.aborted) {
-        if (streamStarted && reply.raw.writable) {
-          reply.raw.end()
+        if (streamStarted) {
+          output.end()
         }
         return { status: 'aborted' }
       }
+      const message = error instanceof Error ? error.message : 'Model request failed.'
       if (streamStarted) {
-        await sendStreamError(
-          reply,
-          error instanceof Error ? error.message : 'Model request failed.',
-          signal
-        )
+        await output.streamError(message, signal)
       } else {
-        await sendPreStreamError(
-          reply,
-          502,
-          error instanceof Error ? error.message : 'Model request failed.',
-          'model_request_failed'
-        )
+        await output.preStreamError(502, message, 'model_request_failed')
       }
-      return { status: 'error' }
+      return { status: 'error', error: { status: 502, message, code: 'model_request_failed' } }
     }
 
     if (round.error) {
       if (streamStarted) {
-        await sendStreamError(reply, round.error.message, signal)
+        await output.streamError(round.error.message, signal)
       } else {
-        await sendPreStreamError(
-          reply,
-          round.error.status,
-          round.error.message,
-          'model_request_failed'
-        )
+        await output.preStreamError(round.error.status, round.error.message, 'model_request_failed')
       }
-      return { status: 'error' }
+      return {
+        status: 'error',
+        error: { ...round.error, code: 'model_request_failed' },
+      }
     }
 
     if (!round.toolUseRound) {
-      if (reply.raw.writable) {
-        reply.raw.end()
+      if (output.isWritable()) {
+        output.end()
       }
       return { status: 'completed' }
     }
@@ -1199,8 +1100,8 @@ export async function streamDeepSeekWithMcp({
       })
     } catch (error) {
       if (signal?.aborted) {
-        if (reply.raw.writable) {
-          reply.raw.end()
+        if (streamStarted) {
+          output.end()
         }
         return { status: 'aborted' }
       }
@@ -1209,7 +1110,7 @@ export async function streamDeepSeekWithMcp({
       )
     }
     activityIndex = await writeToolActivityBlocks({
-      reply,
+      output,
       toolUses: round.toolUses,
       toolResults,
       qualifiedNames,
@@ -1237,8 +1138,9 @@ export async function streamDeepSeekWithMcp({
       // One bounded recovery request lets the model explain tool failures/limits. It cannot
       // execute more tools; if it asks again, return an error rather than inventing content.
       if (recoveryAfterLimitUsed) {
-        await sendStreamError(reply, 'Tool round limit reached before a final answer.', signal)
-        return { status: 'error' }
+        const message = 'Tool round limit reached before a final answer.'
+        await output.streamError(message, signal)
+        return { status: 'error', error: { status: 502, message } }
       }
       recoveryAfterLimitUsed = true
     }

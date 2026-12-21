@@ -72,6 +72,8 @@ chat.example.com {
 
 The app sends `X-Accel-Buffering: no`, but `proxy_buffering off` / `flush_interval -1` is what guarantees streaming through the proxy.
 
+Chat generation runs as a server-owned background job. A dropped browser connection only removes its SSE subscriber: the job keeps running and can be resumed after reload or network recovery. Explicit **Stop** calls the generation cancel endpoint.
+
 ## Features
 
 - **Chat Demo parity:** multi-conversation history, automatic titles, edit/regenerate/continue, branches, streaming, reasoning display, web search, URL reading, citations, files, content safety, ASR/TTS, Markdown/KaTeX/Mermaid, Chinese/English, light/dark, and responsive layouts.

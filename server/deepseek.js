@@ -1,3 +1,5 @@
+import { readSse } from './adapters/common.js'
+
 const API_ORIGIN = 'https://api.deepseek.com'
 const FILES_BETA = 'files-api-2025-04-14'
 
@@ -47,29 +49,7 @@ export async function deleteDeepSeekFile(apiKey, fileId, signal) {
   }
 }
 
-function parseSseEvents(buffer, onEvent) {
-  let boundary
-  while ((boundary = buffer.indexOf('\n\n')) >= 0) {
-    const packet = buffer.slice(0, boundary)
-    buffer = buffer.slice(boundary + 2)
-    const data = packet
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).trimStart())
-      .join('\n')
-    if (!data || data === '[DONE]') {
-      continue
-    }
-    try {
-      onEvent(JSON.parse(data))
-    } catch {
-      /* Preserve malformed upstream frames for the browser; metrics are best-effort. */
-    }
-  }
-  return buffer
-}
-
-export async function streamDeepSeekMessage({ apiKey, body, signal, reply, onEvent }) {
+export async function streamDeepSeekMessage({ apiKey, body, signal, output, onEvent }) {
   const hasFiles = body.messages?.some(
     (message) =>
       Array.isArray(message.content) &&
@@ -87,56 +67,61 @@ export async function streamDeepSeekMessage({ apiKey, body, signal, reply, onEve
   })
   if (!upstream.ok || !upstream.body) {
     const errorText = await upstream.text().catch(() => '')
-    reply
-      .code(upstream.status || 502)
-      .type('application/json')
-      .send({ error: { message: errorText || 'DeepSeek request failed.' } })
-    return { status: 'error' }
+    const message = errorText || 'DeepSeek request failed.'
+    await output.preStreamError(upstream.status || 502, message)
+    return { status: 'error', error: { status: upstream.status || 502, message } }
   }
 
-  reply.hijack()
-  reply.raw.writeHead(upstream.status, {
-    'content-type': upstream.headers.get('content-type') ?? 'text/event-stream; charset=utf-8',
-    'cache-control': 'no-cache, no-transform',
-    connection: 'keep-alive',
-    'x-accel-buffering': 'no',
-    ...(upstream.headers.get('x-ds-request-id')
-      ? { 'x-ds-request-id': upstream.headers.get('x-ds-request-id') }
-      : {}),
-  })
-
-  const reader = upstream.body.getReader()
-  const decoder = new TextDecoder()
-  let carry = ''
-  let ended = false
+  output.begin(upstream)
+  let apiError
   try {
-    while (!ended) {
-      const { value, done } = await reader.read()
-      if (done) {
+    for await (const frame of readSse(upstream.body)) {
+      if (signal?.aborted) {
         break
       }
-      const chunk = Buffer.from(value)
-      reply.raw.write(chunk)
-      carry += decoder.decode(value, { stream: true })
-      carry = parseSseEvents(carry, onEvent)
-      ended = !reply.raw.writable
+      let data = frame.data
+      try {
+        const parsed = JSON.parse(data)
+        data = parsed
+        if (typeof onEvent === 'function') {
+          try {
+            onEvent(parsed)
+          } catch {
+            // Metrics callbacks must not interrupt the stream.
+          }
+        }
+        if (
+          frame.event === 'error' ||
+          parsed.type === 'error' ||
+          (parsed.error && !parsed.type)
+        ) {
+          apiError = parsed.error?.message ?? 'DeepSeek streaming request failed.'
+        }
+      } catch {
+        // Preserve malformed upstream frames for the browser; metrics are best-effort.
+      }
+      await output.write(frame.event, data, signal)
+      if (apiError) {
+        break
+      }
     }
-    carry += decoder.decode()
-    parseSseEvents(carry, onEvent)
-    if (reply.raw.writable) {
-      reply.raw.end()
-    }
-    return { status: signal.aborted ? 'aborted' : 'completed' }
+    output.end()
   } catch (error) {
-    if (reply.raw.writable) {
-      reply.raw.destroy(error)
+    if (signal?.aborted) {
+      return { status: 'aborted' }
     }
-    throw error
+    const message = error instanceof Error ? error.message : 'DeepSeek stream failed.'
+    await output.streamError(message, signal)
+    return { status: 'error', error: { status: 502, message } }
   } finally {
     if (signal.aborted) {
-      await reader.cancel(signal.reason).catch(() => {})
+      upstream.body.cancel(signal.reason).catch(() => {})
     }
   }
+  if (apiError) {
+    return { status: 'error', error: { status: 502, message: String(apiError) } }
+  }
+  return { status: signal.aborted ? 'aborted' : 'completed' }
 }
 
 export async function completeDeepSeekMessage(apiKey, body, signal) {
