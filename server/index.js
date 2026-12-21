@@ -54,6 +54,7 @@ import {
 import { builtinToolDefinitions, createBuiltinRunner } from './tools.js'
 import { readPreferences, updatePreferences } from './preferences.js'
 import { genuiDeploymentEnabled, genuiUserEnabled, prepareGenuiRequestBody } from './genui.js'
+import { prepareDocumentRequest } from './documents.js'
 import { TOOL_ROUNDS_MAX, TOOL_ROUNDS_MIN, readToolRounds, saveToolRounds } from './tooling.js'
 import {
   getSearchConfig,
@@ -243,6 +244,10 @@ async function cleanupUnusedAttachments(userId) {
       userId,
       attachment.attachment_id,
     ])
+    await pool.query('DELETE FROM attachment_extractions WHERE user_id=$1 AND attachment_id=$2', [
+      userId,
+      attachment.attachment_id,
+    ])
     const target = path.resolve(root, path.basename(attachment.storage_key))
     if (target.startsWith(`${root}${path.sep}`)) {
       await unlink(target).catch(() => {})
@@ -424,8 +429,11 @@ app.put('/api/v1/preferences', async (request, reply) => {
 app.get('/api/v1/settings', async (request) => {
   const deepseek = await getDeepSeekApiKey(request.chatUser.id)
   const providers = await listProviders(request.chatUser.id)
+  const chatReady = Boolean(deepseek || providers.length > 0)
   return {
-    apiKeyConfigured: Boolean(deepseek || providers.length > 0),
+    // apiKeyConfigured 保留给旧客户端；新客户端分别使用 deepseekConfigured 和模型目录的 available。
+    apiKeyConfigured: chatReady,
+    chatReady,
     deepseekConfigured: Boolean(deepseek),
     compaction: await readCompactionSettings(request.chatUser.id),
     toolRounds: await readToolRounds(request.chatUser.id),
@@ -758,21 +766,10 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
   const searchBackend =
     resolved.kind === 'deepseek' ? null : await resolveSearchBackend(request.chatUser.id)
   const webToolsAvailable = Boolean(searchBackend) && resolved.model.search !== 'none'
-  const builtinTools = webToolsAvailable ? builtinToolDefinitions({ search: searchEnabled }) : []
-  const builtinRunner = webToolsAvailable
+  const webTools = webToolsAvailable ? builtinToolDefinitions({ search: searchEnabled }) : []
+  const webRunner = webToolsAvailable
     ? createBuiltinRunner(searchBackend, { search: searchEnabled })
     : null
-  const providerBody = resolved.kind === 'deepseek' ? body : { ...body, tools: [] }
-  const adapter =
-    resolved.kind === 'deepseek'
-      ? null
-      : createAdapter(resolved, (fileId) => loadAttachment(request.chatUser.id, fileId))
-  const started = performance.now()
-  const generationId = randomUUID()
-  await pool.query(
-    'INSERT INTO generations(id,user_id,session_id,model,started_at) VALUES($1,$2,$3,$4,now())',
-    [generationId, request.chatUser.id, typeof sessionId === 'string' ? sessionId : null, reference]
-  )
   const controller = new AbortController()
   request.raw.on('aborted', () => controller.abort(new Error('Client disconnected')))
   reply.raw.on('close', () => {
@@ -780,6 +777,58 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
       controller.abort(new Error('Client disconnected'))
     }
   })
+  const loadFile = (fileId) => loadAttachment(request.chatUser.id, fileId)
+  let providerBody = resolved.kind === 'deepseek' ? body : { ...body, tools: [] }
+  let documentTools = []
+  let documentRunner = null
+  if (resolved.kind !== 'deepseek') {
+    try {
+      const prepared = await prepareDocumentRequest({
+        body: providerBody,
+        model: resolved.model,
+        kind: resolved.kind,
+        userId: request.chatUser.id,
+        loadFile,
+        signal: controller.signal,
+      })
+      providerBody = prepared.body
+      documentTools = prepared.documentTools
+      documentRunner = prepared.documentRunner
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        return errorResponse(
+          reply,
+          400,
+          error instanceof Error ? error.message : 'Document processing failed.',
+          'document_processing_failed'
+        )
+      }
+      return
+    }
+  }
+  const builtinTools = [...webTools, ...documentTools]
+  const runners = [webRunner, documentRunner].filter(Boolean)
+  const builtinRunner =
+    runners.length === 0
+      ? null
+      : runners.length === 1
+        ? runners[0]
+        : async (name, input, signal) => {
+            for (const runner of runners) {
+              const result = await runner(name, input, signal)
+              if (result) {
+                return result
+              }
+            }
+            return null
+          }
+  const adapter = resolved.kind === 'deepseek' ? null : createAdapter(resolved, loadFile)
+  const started = performance.now()
+  const generationId = randomUUID()
+  await pool.query(
+    'INSERT INTO generations(id,user_id,session_id,model,started_at) VALUES($1,$2,$3,$4,now())',
+    [generationId, request.chatUser.id, typeof sessionId === 'string' ? sessionId : null, reference]
+  )
   let roundFirstContentAt = null
   // 上下文构成只能估算：与压缩设置共用字符数启发式，界面统一带 ~ 前缀。
   const metric = {
@@ -796,7 +845,7 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
     modelRounds: 0,
     systemTokens: estimateTokens(body?.system ?? ''),
     toolsTokens: estimateTokens(body?.tools ?? []),
-    messageTokens: estimateTokens(body?.messages ?? []),
+    messageTokens: estimateTokens(providerBody?.messages ?? []),
     status: 'completed',
   }
   const result = await streamDeepSeekWithMcp({
@@ -942,6 +991,11 @@ app.post('/api/anthropic/v1/files', async (request, reply) => {
       storageKey,
     ]
   )
+  // 同一附件 ID 可能被重新上传，旧解析缓存必须失效。
+  await pool.query('DELETE FROM attachment_extractions WHERE user_id=$1 AND attachment_id=$2', [
+    request.chatUser.id,
+    attachmentId,
+  ])
   return (
     providerFile ?? {
       id: localFileId,
@@ -965,6 +1019,10 @@ app.delete('/api/anthropic/v1/files/:fileId', async (request, reply) => {
     if (rows[0]) {
       await unlink(path.join(UPLOAD_DIR, path.basename(rows[0].storage_key))).catch(() => {})
       await pool.query('DELETE FROM attachments WHERE user_id=$1 AND attachment_id=$2', [
+        request.chatUser.id,
+        attachmentId,
+      ])
+      await pool.query('DELETE FROM attachment_extractions WHERE user_id=$1 AND attachment_id=$2', [
         request.chatUser.id,
         attachmentId,
       ])
@@ -1148,6 +1206,10 @@ app.put('/api/v1/attachments/:attachmentId', async (request, reply) => {
       storageKey,
     ]
   )
+  await pool.query('DELETE FROM attachment_extractions WHERE user_id=$1 AND attachment_id=$2', [
+    request.chatUser.id,
+    attachmentId,
+  ])
   return { ok: true, attachmentId, size: buffer.length }
 })
 

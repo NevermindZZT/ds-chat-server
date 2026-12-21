@@ -38,15 +38,28 @@ const userContent = async (blocks, { loadFile, model }) => {
       parts.push({ type: 'text', text: block.text ?? '' })
       continue
     }
-    if (block.type === 'image') {
-      if (!model.vision) {
-        throw new Error('The selected model does not accept images.')
-      }
-      const file = await loadFile(block.source?.file_id)
-      if (!file) {
-        throw new Error('An attached image is no longer available.')
-      }
-      parts.push({ type: 'image_url', image_url: { url: dataUrl(file) } })
+      if (block.type === 'image') {
+        if (!model.vision) {
+          throw new Error('The selected model does not accept images.')
+        }
+        if (
+          block.source?.type === 'base64' &&
+          typeof block.source.media_type === 'string' &&
+          typeof block.source.data === 'string'
+        ) {
+          parts.push({
+            type: 'image_url',
+            image_url: {
+              url: `data:${block.source.media_type};base64,${block.source.data}`,
+            },
+          })
+        } else {
+          const file = await loadFile(block.source?.file_id)
+          if (!file) {
+            throw new Error('An attached image is no longer available.')
+          }
+          parts.push({ type: 'image_url', image_url: { url: dataUrl(file) } })
+        }
       continue
     }
     if (block.type === 'document') {

@@ -76,6 +76,15 @@
   background: var(--dsw-alias-button-ghost-active-fill);
 }
 
+.modelUnavailable {
+  opacity: 0.45;
+  cursor: not-allowed;
+
+  &:hover {
+    background: transparent;
+  }
+}
+
 .modelText {
   display: flex;
   flex-direction: column;

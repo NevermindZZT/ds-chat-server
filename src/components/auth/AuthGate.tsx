@@ -1,5 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { loadUserPreferences, setApiKey, setGenuiAvailable } from '../../services/settings.js'
+import {
+  loadUserPreferences,
+  setDeepSeekConfigured,
+  setGenuiAvailable,
+} from '../../services/settings.js'
 import { setBrowserToken } from '../../services/browserToken.js'
 import { BrandLoading } from '../base/BrandLoading.js'
 import { WhaleMark } from '../base/WhaleMark.js'
@@ -52,7 +56,7 @@ async function loadServerSettings() {
     throw new Error(`Settings request failed (${response.status})`)
   }
   const value = await response.json()
-  setApiKey(value.apiKeyConfigured ? 'configured' : null)
+  setDeepSeekConfigured(value.deepseekConfigured === true)
   if (typeof value.genuiAvailable === 'boolean') {
     setGenuiAvailable(value.genuiAvailable)
   }

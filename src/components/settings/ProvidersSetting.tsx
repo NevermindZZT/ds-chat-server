@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { useEffect, useState } from 'react'
 import type { ReasoningEffort } from '../../services/api/types.js'
-import { loadModels } from '../../services/models.js'
+import { DOCUMENT_MODES, loadModels, type DocumentMode } from '../../services/models.js'
 import { useTranslate, type TranslationKey } from '../../i18n/index.js'
 import { Button } from '../base/Button.js'
 import { IconButton } from '../base/IconButton.js'
@@ -21,7 +21,8 @@ type ProviderModel = {
   contextWindow: number
   maxTokens: number
   vision: boolean
-  documents: boolean
+  nativeDocuments: boolean
+  documentMode: DocumentMode
   reasoning: ReasoningEffort[]
   search: ProviderSearch
   prefix: boolean
@@ -42,7 +43,8 @@ type ModelDraft = {
   contextWindow: string
   maxTokens: string
   vision: boolean
-  documents: boolean
+  nativeDocuments: boolean
+  documentMode: DocumentMode
   thinking: boolean
   search: ProviderSearch
   prefix: boolean
@@ -69,13 +71,22 @@ const KIND_PLACEHOLDERS: Record<ProviderKind, string> = {
   anthropic: 'https://api.anthropic.com',
 }
 
+const DOCUMENT_MODE_LABELS: Record<DocumentMode, TranslationKey> = {
+  auto: 'providerDocumentModeAuto',
+  text: 'providerDocumentModeText',
+  images: 'providerDocumentModeImages',
+  retrieval: 'providerDocumentModeRetrieval',
+  none: 'providerDocumentModeNone',
+}
+
 const emptyModel = (): ModelDraft => ({
   id: '',
   name: '',
   contextWindow: '128000',
   maxTokens: '8192',
   vision: false,
-  documents: false,
+  nativeDocuments: false,
+  documentMode: 'auto',
   thinking: true,
   search: 'client',
   prefix: false,
@@ -95,7 +106,8 @@ const toDraft = (provider?: Provider): Draft =>
           contextWindow: String(model.contextWindow),
           maxTokens: String(model.maxTokens),
           vision: model.vision,
-          documents: model.documents,
+          nativeDocuments: model.nativeDocuments,
+          documentMode: model.documentMode,
           thinking: model.reasoning.some((level) => level !== 'off'),
           search: model.search,
           prefix: model.prefix,
@@ -116,7 +128,8 @@ const fetchedToDraft = (model: ProviderModel): ModelDraft => ({
   contextWindow: String(model.contextWindow),
   maxTokens: String(model.maxTokens),
   vision: model.vision === true,
-  documents: model.documents === true,
+  nativeDocuments: model.nativeDocuments === true,
+  documentMode: DOCUMENT_MODES.includes(model.documentMode) ? model.documentMode : 'auto',
   thinking: Array.isArray(model.reasoning) && model.reasoning.some((level) => level !== 'off'),
   search: model.search === 'none' ? 'none' : 'client',
   prefix: model.prefix === true,
@@ -134,7 +147,8 @@ const toPayload = (draft: Draft) => ({
     contextWindow: Number(model.contextWindow),
     maxTokens: Number(model.maxTokens),
     vision: model.vision,
-    documents: model.documents,
+    nativeDocuments: model.nativeDocuments,
+    documentMode: model.documentMode,
     reasoning: model.thinking ? ['off', 'low', 'high', 'max'] : ['off'],
     search: model.search,
     prefix: model.prefix,
@@ -599,7 +613,7 @@ const ProviderDialog = ({
                 kind,
                 models: draft.models.map((model) => ({
                   ...model,
-                  ...(kind === 'openai-chat' ? { documents: false } : {}),
+                  ...(kind === 'openai-chat' ? { nativeDocuments: false } : {}),
                   ...(kind === 'anthropic' ? {} : { prefix: false }),
                 })),
               })
@@ -657,6 +671,7 @@ const ProviderDialog = ({
           </div>
         </div>
         <p className={styles.hint}>{t('providerPullHint')}</p>
+        <p className={styles.hint}>{t('providerDocumentModeHint')}</p>
         {pullError ? (
           <p className={styles.error} role="alert">
             {pullError}
@@ -694,7 +709,8 @@ const ProviderDialog = ({
               {visibleCandidates.map((model) => {
                 const capabilities = [
                   model.vision ? t('providerVision') : null,
-                  model.documents ? t('providerDocuments') : null,
+                  model.nativeDocuments ? t('providerNativeDocuments') : null,
+                  t(DOCUMENT_MODE_LABELS[model.documentMode]),
                   model.reasoning.some((level) => level !== 'off')
                     ? t('providerThinking')
                     : null,
@@ -765,7 +781,8 @@ const ProviderDialog = ({
             const open = expanded === index
             const capabilities = [
               model.vision ? t('providerVision') : null,
-              model.documents ? t('providerDocuments') : null,
+              model.nativeDocuments ? t('providerNativeDocuments') : null,
+              t(DOCUMENT_MODE_LABELS[model.documentMode]),
               model.thinking ? t('providerThinking') : null,
               model.prefix ? t('providerPrefix') : null,
               model.search === 'none' ? t('providerSearchNone') : null,
@@ -848,19 +865,39 @@ const ProviderDialog = ({
                   <span>{t('providerVision')}</span>
                   <Switch
                     checked={model.vision}
-                    onChange={(vision) => updateModel(index, { vision })}
+                    onChange={(vision) =>
+                      updateModel(index, {
+                        vision,
+                        ...(!vision && model.documentMode === 'images'
+                          ? { documentMode: 'auto' }
+                          : {}),
+                      })
+                    }
                     label={t('providerVision')}
                   />
                 </div>
                 <div className={styles.flagRow}>
-                  <span>{t('providerDocuments')}</span>
+                  <span>{t('providerNativeDocuments')}</span>
                   <Switch
-                    checked={model.documents}
-                    onChange={(documents) => updateModel(index, { documents })}
+                    checked={model.nativeDocuments}
+                    onChange={(nativeDocuments) => updateModel(index, { nativeDocuments })}
                     disabled={draft.kind === 'openai-chat'}
-                    label={t('providerDocuments')}
+                    label={t('providerNativeDocuments')}
                   />
                 </div>
+                <label className={styles.inlineField}>
+                  {t('providerDocumentMode')}
+                  <Select
+                    ariaLabel={t('providerDocumentMode')}
+                    value={model.documentMode}
+                    options={DOCUMENT_MODES.map((mode) => ({
+                      value: mode,
+                      label: t(DOCUMENT_MODE_LABELS[mode]),
+                      disabled: mode === 'images' && !model.vision,
+                    }))}
+                    onChange={(documentMode) => updateModel(index, { documentMode })}
+                  />
+                </label>
                 <div className={styles.flagRow}>
                   <span>{t('providerThinking')}</span>
                   <Switch

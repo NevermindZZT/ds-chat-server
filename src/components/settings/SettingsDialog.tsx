@@ -393,7 +393,10 @@ const ModelSetting = () => {
             value={model}
             options={models.map((item) => ({
               value: item.id,
-              label: item.builtin ? item.name : `${item.providerName} · ${item.name}`,
+              label: `${item.builtin ? item.name : `${item.providerName} · ${item.name}`}${
+                item.available ? '' : ` · ${t('providerNotConfigured')}`
+              }`,
+              disabled: !item.available,
             }))}
             onChange={(next) => {
               setModel(next)
@@ -425,9 +428,11 @@ const ModelSetting = () => {
 const TtsVoiceSetting = () => {
   const t = useTranslate()
   const ttsVoice = useSettings((state) => state.ttsVoice)
+  const deepseekConfigured = useSettings((state) => state.deepseekConfigured)
   return (
     <SettingCell
       label={t('settingsTtsVoice')}
+      description={deepseekConfigured ? undefined : t('ttsRequiresDeepSeek')}
       status={null}
       action={
         <Select

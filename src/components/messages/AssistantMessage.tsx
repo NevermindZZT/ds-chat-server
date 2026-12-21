@@ -9,7 +9,10 @@ import { stripGenuiFences } from '../../services/genui/fences.js'
 import { useSettings } from '../../services/settings.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import type { AssistantMessage as AssistantMessageType } from '../../services/chat/types.js'
-import { ensureApiKey, openSettings } from '../settings/settingsDialogState.js'
+import {
+  ensureSessionModelAvailable,
+  openSettings,
+} from '../settings/settingsDialogState.js'
 import { IconButton } from '../base/IconButton.js'
 import { Button } from '../base/Button.js'
 import { showToast } from '../base/toastState.js'
@@ -70,7 +73,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         showToast({ key: 'genuiActionBusy' })
         return
       }
-      if (!ensureApiKey()) {
+      if (!ensureSessionModelAvailable(sessionId)) {
         return
       }
       if (!sendGenuiAction(sessionId, action, payload)) {
@@ -180,6 +183,9 @@ export const AssistantMessage = memo(function AssistantMessage({
               tooltipPlacement="bottom"
               disabled={busy || refused}
               onClick={() => {
+                if (!ensureSessionModelAvailable(sessionId)) {
+                  return
+                }
                 stopReadAloud()
                 regenerateReply(sessionId, message.id)
               }}
@@ -193,6 +199,9 @@ export const AssistantMessage = memo(function AssistantMessage({
               className={styles.continueButton}
               disabled={busy}
               onClick={() => {
+                if (!ensureSessionModelAvailable(sessionId)) {
+                  return
+                }
                 stopReadAloud()
                 continueReply(sessionId, message.id)
               }}

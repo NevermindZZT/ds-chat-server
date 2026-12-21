@@ -1,7 +1,7 @@
 import { AuthGate } from '../components/auth/AuthGate.js'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useTranslate } from '../i18n/index.js'
-import { useSettings } from '../services/settings.js'
+import { setEffort, setModel, useSettings } from '../services/settings.js'
 import { useIsMobile, useMobileViewport, usePreventPageScroll } from './viewport.js'
 import {
   bindChatPersistence,
@@ -15,12 +15,12 @@ import { closeSearchPanel } from '../components/search/searchPanelState.js'
 import { SessionView } from '../components/session/SessionView.js'
 import { MobileHeader } from '../components/session/MobileHeader.js'
 import { Welcome } from '../components/session/Welcome.js'
-import { ensureApiKey } from '../components/settings/settingsDialogState.js'
+import { openSettings } from '../components/settings/settingsDialogState.js'
 import { SettingsDialog } from '../components/settings/SettingsDialog.js'
 import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
 import { onUploadNotice } from '../services/attachments.js'
-import { loadModels } from '../services/models.js'
+import { loadModels, normalizeEffort, useModels } from '../services/models.js'
 import { Button } from '../components/base/Button.js'
 import { BrandLoading } from '../components/base/BrandLoading.js'
 import { stopReadAloud } from '../services/speech/readAloud.js'
@@ -52,6 +52,9 @@ const ChatApp = () => {
     state.activeId === null ? false : Object.hasOwn(state.streaming, state.activeId)
   )
   const activeId = useChatStore((state) => state.activeId)
+  const models = useModels((state) => state.models)
+  const modelsLoaded = useModels((state) => state.loaded)
+  const setupPrompted = useRef(false)
 
   usePreventPageScroll(isMobile)
 
@@ -73,9 +76,31 @@ const ChatApp = () => {
   useEffect(() => {
     void loadModels()
     void initChat()
-    // 首次打开先在设置里输入 API Key
-    ensureApiKey()
   }, [])
+
+  // 模型目录更新后：默认模型不可用时自动落到首个可用模型；完全没有可用模型时引导配置供应商。
+  useEffect(() => {
+    if (!modelsLoaded) {
+      return
+    }
+    const available = models.filter((model) => model.available)
+    const current = useSettings.getState()
+    if (!available.some((model) => model.id === current.model)) {
+      const next = available[0]
+      if (next) {
+        setModel(next.id)
+        setEffort(normalizeEffort(next.id, current.effort))
+      }
+    }
+    if (available.length === 0) {
+      if (!setupPrompted.current) {
+        setupPrompted.current = true
+        openSettings('providers')
+      }
+    } else {
+      setupPrompted.current = false
+    }
+  }, [modelsLoaded, models])
 
   // 嵌入 DSH 插件面板时，把当前会话告知宿主，用于导入 DSH Session。
   useEffect(() => {

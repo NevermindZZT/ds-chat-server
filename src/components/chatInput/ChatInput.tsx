@@ -29,7 +29,7 @@ import {
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import { IconButton } from '../base/IconButton.js'
 import { Tooltip } from '../base/Tooltip.js'
-import { ensureApiKey } from '../settings/settingsDialogState.js'
+import { ensureModelAvailable } from '../settings/settingsDialogState.js'
 import { DragMask, useFileDrop } from './DragMask.js'
 import { showToast } from '../base/toastState.js'
 import { ACCEPT, useUploads } from '../../services/attachments.js'
@@ -64,9 +64,12 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   )
   const defaultModel = useSettings((state) => state.model)
   const defaultEffort = useSettings((state) => state.effort)
+  const deepseekConfigured = useSettings((state) => state.deepseekConfigured)
   const model = sessionModel ?? defaultModel
   const effort = normalizeEffort(model, sessionEffort ?? defaultEffort)
   const modelInfo = getModelInfo(model)
+  const documentsSupported =
+    modelInfo.documentMode !== 'none' && (modelInfo.documentMode !== 'images' || modelInfo.vision)
   const searchAvailable = useModels((state) => state.searchAvailable)
   const searchEnabled =
     modelInfo.search === 'server' || (modelInfo.search === 'client' && searchAvailable)
@@ -95,17 +98,17 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   }, [t])
 
   const acceptFiles = (files: File[]) => {
-    if (files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
+    if (files.length === 0 || useChatStore.getState().importingHistory) {
       return
     }
     // 按模型能力过滤附件，避免发到服务端才报错
     const accepted = files.filter((file) =>
-      file.type.startsWith('image/') ? modelInfo.vision : modelInfo.documents
+      file.type.startsWith('image/') ? modelInfo.vision : documentsSupported
     )
     if (!modelInfo.vision && files.some((file) => file.type.startsWith('image/'))) {
       showToast({ key: 'modelNoVision', type: 'error' })
     } else if (
-      !modelInfo.documents &&
+      !documentsSupported &&
       files.some((file) => !file.type.startsWith('image/'))
     ) {
       showToast({ key: 'modelNoDocuments', type: 'error' })
@@ -113,15 +116,15 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     if (accepted.length === 0) {
       return
     }
-    const error = addDraftFiles(sessionId, accepted, useSettings.getState().apiKey ?? '')
+    const error = addDraftFiles(sessionId, accepted, '')
     if (error) {
       showToast(error)
     }
   }
   const retryFile = useCallback(
     (id: string) => {
-      if (!useChatStore.getState().importingHistory && ensureApiKey()) {
-        retryDraftAttachment(sessionId, id, useSettings.getState().apiKey ?? '')
+      if (!useChatStore.getState().importingHistory) {
+        retryDraftAttachment(sessionId, id, '')
       }
     },
     [sessionId]
@@ -175,17 +178,20 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     ) {
       return
     }
+    if (!ensureModelAvailable(model)) {
+      return
+    }
     const attachments = getDraft(sessionId).attachments
     if (attachments.some((item) => item.isImage) && !modelInfo.vision) {
       showToast({ key: 'modelNoVision', type: 'error' })
       return
     }
-    if (attachments.some((item) => !item.isImage) && !modelInfo.documents) {
+    if (attachments.some((item) => !item.isImage) && !documentsSupported) {
       showToast({ key: 'modelNoDocuments', type: 'error' })
       return
     }
     // 文本与上传完成态由提交动作读取最新快照，不使用上一次渲染的草稿。
-    if (!ensureApiKey() || !sendMessage(sessionId)) {
+    if (!sendMessage(sessionId)) {
       return
     }
     stopReadAloud()
@@ -275,12 +281,15 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         <div className={styles.right}>
           <VoiceButton
             status={voice.status}
-            disabled={!voice.available}
+            disabled={!voice.available || !deepseekConfigured}
+            disabledLabel={
+              voice.available ? t('voiceInputRequiresDeepSeek') : t('voiceInputRequiresHttps')
+            }
             seconds={voice.seconds}
             onClick={() => {
               if (
                 voice.status !== 'idle' ||
-                (!useChatStore.getState().importingHistory && ensureApiKey())
+                (!useChatStore.getState().importingHistory && deepseekConfigured)
               ) {
                 void voice.toggle()
               }
@@ -292,7 +301,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             icon={<IconPaperclipOutline16 />}
             tooltip={t('uploadFile')}
             disabled={importingHistory}
-            onClick={() => ensureApiKey() && fileInputRef.current?.click()}
+            onClick={() => fileInputRef.current?.click()}
           />
           <input
             ref={fileInputRef}

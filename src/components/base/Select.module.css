@@ -98,3 +98,12 @@
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
+
+.optionDisabled {
+  opacity: 0.45;
+  cursor: default;
+
+  &:hover {
+    background: transparent;
+  }
+}

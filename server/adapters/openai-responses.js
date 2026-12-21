@@ -86,13 +86,24 @@ const toInput = async (body, { loadFile, model }) => {
           if (!model.vision) {
             throw new Error('The selected model does not accept images.')
           }
-          const file = await loadFile(block.source?.file_id)
-          if (!file) {
-            throw new Error('An attached image is no longer available.')
+          if (
+            block.source?.type === 'base64' &&
+            typeof block.source.media_type === 'string' &&
+            typeof block.source.data === 'string'
+          ) {
+            content.push({
+              type: 'input_image',
+              image_url: `data:${block.source.media_type};base64,${block.source.data}`,
+            })
+          } else {
+            const file = await loadFile(block.source?.file_id)
+            if (!file) {
+              throw new Error('An attached image is no longer available.')
+            }
+            content.push({ type: 'input_image', image_url: dataUrl(file) })
           }
-          content.push({ type: 'input_image', image_url: dataUrl(file) })
         } else if (block?.type === 'document') {
-          if (!model.documents) {
+          if (!model.nativeDocuments) {
             throw new Error('The selected model does not accept document attachments.')
           }
           const file = await loadFile(block.source?.file_id)

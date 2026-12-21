@@ -12,6 +12,7 @@ import { getSearchAvailability } from './search/index.js'
 export const PROVIDER_KINDS = ['openai-chat', 'openai-responses', 'anthropic']
 export const REASONING_LEVELS = ['off', 'low', 'high', 'max']
 export const SEARCH_MODES = ['client', 'none']
+export const DOCUMENT_MODES = ['auto', 'text', 'images', 'retrieval', 'none']
 
 const PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
 const MODEL_ID = /^[\w.:/-]{1,128}$/
@@ -133,7 +134,10 @@ export async function assertSafeBaseUrl(raw, allowPrivateNetwork = false) {
   return url
 }
 
-const normalizeModel = (value) => {
+const normalizeDocumentMode = (value) =>
+  DOCUMENT_MODES.includes(value) ? value : 'auto'
+
+const normalizeModel = (value, kind) => {
   if (!value || typeof value !== 'object') {
     throw new Error('Each model must be an object.')
   }
@@ -153,24 +157,27 @@ const normalizeModel = (value) => {
     contextWindow: clampInt(value.contextWindow, 1024, 2_000_000, 128_000),
     maxTokens: clampInt(value.maxTokens, 1, 1_000_000, 8192),
     vision: value.vision === true,
-    documents: value.documents === true,
+    // 原生文件块只由 Responses / Anthropic 协议直接支持；其余模型走服务端文档预处理。
+    nativeDocuments:
+      kind !== 'openai-chat' && (value.nativeDocuments === true || value.documents === true),
+    documentMode: normalizeDocumentMode(value.documentMode),
     reasoning: reasoning.length > 0 ? reasoning : ['off'],
     search: SEARCH_MODES.includes(value.search) ? value.search : 'client',
-    prefix: value.prefix === true,
+    prefix: kind === 'anthropic' && value.prefix === true,
   }
 }
 
 const clampInt = (value, minimum, maximum, fallback) =>
   Number.isInteger(value) && value >= minimum && value <= maximum ? value : fallback
 
-const normalizeModels = (models) => {
+const normalizeModels = (models, kind) => {
   if (!Array.isArray(models) || models.length === 0) {
     throw new Error('Add at least one model.')
   }
   if (models.length > MAX_MODELS) {
     throw new Error(`A provider can expose at most ${MAX_MODELS} models.`)
   }
-  const normalized = models.map(normalizeModel)
+  const normalized = models.map((model) => normalizeModel(model, kind))
   const seen = new Set()
   for (const model of normalized) {
     if (seen.has(model.id)) {
@@ -199,15 +206,15 @@ export async function listProviders(userId) {
     kind: row.kind,
     baseUrl: row.base_url,
     allowPrivateNetwork: Number(row.allow_private_network) === 1,
-    models: parseModels(row.models),
+    models: parseModels(row.models, row.kind),
     updatedAt: row.updated_at,
   }))
 }
 
-const parseModels = (value) => {
+const parseModels = (value, kind) => {
   try {
     const parsed = JSON.parse(typeof value === 'string' ? value : '[]')
-    return Array.isArray(parsed) ? parsed : []
+    return Array.isArray(parsed) ? parsed.map((model) => normalizeModel(model, kind)) : []
   } catch {
     return []
   }
@@ -228,7 +235,7 @@ export async function getProvider(userId, providerId) {
     kind: row.kind,
     baseUrl: row.base_url,
     allowPrivateNetwork: Number(row.allow_private_network) === 1,
-    models: parseModels(row.models),
+    models: parseModels(row.models, row.kind),
     apiKey: await decryptSecret(row.encrypted_api_key),
   }
 }
@@ -246,16 +253,7 @@ export async function saveProvider(userId, input, providerId = null) {
   }
   const allowPrivateNetwork = input.allowPrivateNetwork === true
   const baseUrl = (await assertSafeBaseUrl(input.baseUrl, allowPrivateNetwork)).toString()
-  const models = normalizeModels(input.models)
-  // 能力归一化：Chat Completions 不支持文档；只有 Anthropic Messages 支持 assistant 前缀续写。
-  for (const model of models) {
-    if (input.kind === 'openai-chat') {
-      model.documents = false
-    }
-    if (input.kind !== 'anthropic') {
-      model.prefix = false
-    }
-  }
+  const models = normalizeModels(input.models, input.kind)
   const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : ''
   if (!providerId && apiKey.length < 8) {
     throw new Error('Enter an API key.')
@@ -342,7 +340,8 @@ export async function resolveModelConfig(userId, reference) {
         contextWindow: contextWindowFor(builtin.id),
         maxTokens: builtin.maxTokens,
         vision: builtin.vision,
-        documents: true,
+        nativeDocuments: true,
+        documentMode: 'auto',
         reasoning: builtin.reasoning,
         search: 'server',
         prefix: true,
@@ -378,15 +377,18 @@ export async function resolveModelConfig(userId, reference) {
 /** 聚合目录：内置 DeepSeek + 全部自定义供应商模型 */
 export async function listAvailableModels(userId) {
   const availability = await getSearchAvailability(userId)
+  const deepseekConfigured = Boolean(await getDeepSeekApiKey(userId))
   const builtin = MODELS.map((model) => ({
     id: model.id,
     providerId: 'deepseek',
     providerName: 'DeepSeek',
     name: model.name,
+    available: deepseekConfigured,
     contextWindow: contextWindowFor(model.id),
     maxTokens: model.maxTokens,
     vision: model.vision,
-    documents: true,
+    nativeDocuments: true,
+    documentMode: 'auto',
     reasoning: model.reasoning,
     search: 'server',
     prefix: true,
@@ -399,10 +401,12 @@ export async function listAvailableModels(userId) {
       providerId: provider.id,
       providerName: provider.name,
       name: model.name,
+      available: true,
       contextWindow: model.contextWindow,
       maxTokens: model.maxTokens,
       vision: model.vision,
-      documents: model.documents,
+      nativeDocuments: model.nativeDocuments,
+      documentMode: model.documentMode,
       reasoning: model.reasoning,
       search: model.search,
       prefix: model.prefix,
@@ -442,6 +446,7 @@ export async function loadAttachment(userId, fileId) {
   try {
     return {
       buffer: await readFile(target),
+      attachmentId: row.attachment_id,
       filename: row.filename,
       mediaType: row.media_type || 'application/octet-stream',
     }
@@ -507,7 +512,7 @@ const providerModelSuggestion = (item, kind) => {
     capabilities.vision === true ||
     item.supports_vision === true ||
     includesModality(modalities, 'image')
-  const documents =
+  const nativeDocuments =
     kind !== 'openai-chat' &&
     (capabilities.documents === true ||
       includesModality(modalities, 'file') ||
@@ -525,7 +530,8 @@ const providerModelSuggestion = (item, kind) => {
     contextWindow,
     maxTokens,
     vision,
-    documents,
+    nativeDocuments,
+    documentMode: 'auto',
     reasoning,
     search: 'client',
     prefix: kind === 'anthropic',

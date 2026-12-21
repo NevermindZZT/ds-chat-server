@@ -13,7 +13,8 @@ FROM workspace AS build
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
-# 运行层只需要 better-sqlite3 的 lib 和当前架构的预编译二进制；其余依赖已打进单文件 server bundle。
+# 运行层只需要 better-sqlite3 的 lib 和当前架构的预编译二进制；其余依赖（含 unpdf、
+# tesseract.js API 与独立 OCR worker）已打进 server bundle / dist-server/ocr。
 # 运行时使用 Alpine（musl），因此复制 linuxmusl-* 预编译文件，避免再带一层 glibc。
 RUN set -eux; \
   native=$(node -p "process.arch === 'arm64' ? 'linuxmusl-arm64' : 'linuxmusl-x64'"); \
@@ -33,11 +34,12 @@ COPY --from=build /app/LICENSE ./LICENSE
 COPY --from=build /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/dist-server/server.mjs ./dist-server/server.mjs
+COPY --from=build --chown=node:node /app/dist-server/ocr ./dist-server/ocr
 COPY --from=build --chown=node:node /app/dist-server/server.mjs.LEGAL.txt ./THIRD_PARTY_NOTICES.txt
 COPY --from=build --chown=node:node /app/runtime-native ./node_modules
 COPY --from=build --chown=node:node /app/docker-entrypoint.mjs ./docker-entrypoint.mjs
 # 校验 bundle 语法、SQLite 原生模块和 musl 预编译文件都能被加载。
-RUN node --check dist-server/server.mjs \
+RUN node --check dist-server/server.mjs && node --check dist-server/ocr/worker.cjs \
   && node --input-type=module -e "const {default: Database} = await import('better-sqlite3'); const db = new Database(':memory:'); if (db.prepare('SELECT 1 AS ok').get().ok !== 1) process.exit(1); db.close()"
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD node -e "fetch('http://127.0.0.1:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

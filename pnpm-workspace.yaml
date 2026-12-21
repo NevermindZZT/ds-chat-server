@@ -4,8 +4,11 @@ packages:
 allowBuilds:
   esbuild: true
   core-js: true
+  tesseract.js: false
 minimumReleaseAgeExclude:
   - '@changfenhuang/dsh-genui@0.18.2'
 onlyBuiltDependencies:
   - esbuild
   - core-js
+ignoredBuiltDependencies:
+  - tesseract.js

@@ -14,12 +14,15 @@ import styles from './VoiceButton.module.css'
 export const VoiceButton = ({
   status,
   disabled = false,
+  disabledLabel,
   seconds,
   onClick,
 }: {
   status: VoiceInputStatus
   /** 非安全上下文中按钮置灰，tooltip 提示录音需要 HTTPS */
   disabled?: boolean
+  /** 禁用原因；未提供时沿用 HTTPS 提示。 */
+  disabledLabel?: string
   /** 本次录音已录秒数，录音中显示在按钮左侧 */
   seconds: number
   onClick: () => void
@@ -28,7 +31,7 @@ export const VoiceButton = ({
   const recording = status === 'recording'
 
   const label = disabled
-    ? t('voiceInputRequiresHttps')
+    ? (disabledLabel ?? t('voiceInputRequiresHttps'))
     : recording
       ? t('voiceInputStop')
       : status === 'transcribing'

@@ -930,7 +930,7 @@ async function writeToolActivityBlocks({
           },
           signal
         )
-      } else {
+      } else if (toolUse.block.name === 'read_url') {
         await writeActivityBlock(
           reply,
           index++,
@@ -965,6 +965,19 @@ async function writeToolActivityBlocks({
             tool_use_id: toolUse.block.id,
             content,
             kind: 'read_link',
+          },
+          signal
+        )
+      } else {
+        await writeActivityBlock(
+          reply,
+          index++,
+          {
+            type: 'mcp_tool_activity',
+            id: toolUse.block.id,
+            serverName: 'Documents',
+            toolName: toolUse.block.name,
+            status: result?.error ? 'error' : 'done',
           },
           signal
         )

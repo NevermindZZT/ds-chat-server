@@ -5,7 +5,12 @@ import { useAnchoredPosition, useDismiss } from './anchored.js'
 import { IconCheckOutline16, IconChevronDownOutline14 } from './icons.js'
 import styles from './Select.module.css'
 
-export type SelectOption<T extends string> = { value: T; label: string; lang?: string }
+export type SelectOption<T extends string> = {
+  value: T
+  label: string
+  lang?: string
+  disabled?: boolean
+}
 
 /**
  * 胶囊形选择器：触发器高 36px、圆角 18px、浅灰底，下拉菜单选中项右侧打勾；
@@ -74,8 +79,12 @@ export const Select = <T extends string>({
                   role="option"
                   lang={option.lang}
                   aria-selected={option.value === value}
-                  className={styles.option}
+                  aria-disabled={option.disabled || undefined}
+                  className={clsx(styles.option, option.disabled && styles.optionDisabled)}
                   onClick={() => {
+                    if (option.disabled) {
+                      return
+                    }
                     setOpen(false)
                     onChange(option.value)
                   }}

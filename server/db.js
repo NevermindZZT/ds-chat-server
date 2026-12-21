@@ -127,6 +127,18 @@ export async function initializeDatabase() {
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
       PRIMARY KEY (user_id, attachment_id)
     );
+    CREATE TABLE IF NOT EXISTS attachment_extractions (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      attachment_id TEXT NOT NULL,
+      parser_version INTEGER NOT NULL,
+      filename TEXT NOT NULL DEFAULT '',
+      media_type TEXT NOT NULL DEFAULT '',
+      pages TEXT NOT NULL,
+      meta TEXT NOT NULL,
+      char_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      PRIMARY KEY (user_id, attachment_id, parser_version)
+    );
     CREATE TABLE IF NOT EXISTS generations (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

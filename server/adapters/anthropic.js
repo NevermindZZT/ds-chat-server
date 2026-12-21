@@ -38,14 +38,29 @@ const toMessages = async (body, { loadFile, model }) => {
           if (block.type === 'image' && !model.vision) {
             throw new Error('The selected model does not accept images.')
           }
-          if (block.type === 'document' && !model.documents) {
+          if (block.type === 'document' && !model.nativeDocuments) {
             throw new Error('The selected model does not accept document attachments.')
           }
-          const file = await loadFile(block.source?.file_id)
-          if (!file) {
-            throw new Error('An attached file is no longer available.')
+          if (
+            block.source?.type === 'base64' &&
+            typeof block.source.media_type === 'string' &&
+            typeof block.source.data === 'string'
+          ) {
+            converted.push({
+              type: block.type,
+              source: {
+                type: 'base64',
+                media_type: block.source.media_type,
+                data: block.source.data,
+              },
+            })
+          } else {
+            const file = await loadFile(block.source?.file_id)
+            if (!file) {
+              throw new Error('An attached file is no longer available.')
+            }
+            converted.push({ type: block.type, source: dataBlock(file) })
           }
-          converted.push({ type: block.type, source: dataBlock(file) })
         } else if (block?.type === 'tool_result') {
           converted.push({
             type: 'tool_result',

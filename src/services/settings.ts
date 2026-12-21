@@ -21,7 +21,8 @@ export type ThemePreference = 'light' | 'dark' | 'system'
  * GenUI 开关、内容宽度、侧边栏收起状态；其中模型、思考等级、位置、朗读音色、搜索、GenUI 与内容宽度按账号同步。
  */
 type Settings = {
-  apiKey: string | null
+  /** 服务端是否已配置 DeepSeek API Key；仅控制 DeepSeek 模型和语音等官方能力。 */
+  deepseekConfigured: boolean
   locale: Locale
   themePreference: ThemePreference
   location: UserLocation | null
@@ -41,7 +42,6 @@ type Settings = {
 }
 
 const KEYS = {
-  apiKey: 'chat-demo:api-key',
   locale: 'chat-demo:locale',
   location: 'chat-demo:location',
   themePreference: 'chat-demo:theme-preference',
@@ -79,7 +79,7 @@ const write = (key: string, value: string | null) => {
 }
 
 // Remove the legacy browser-stored credential from prior Demo builds.
-write(KEYS.apiKey, null)
+write('chat-demo:api-key', null)
 
 /** 位置选择模式跟随浏览器语言，与应用内选择的界面语言无关。 */
 export const isChineseBrowser = (): boolean =>
@@ -138,8 +138,7 @@ const initialEffort = (): ReasoningEffort => {
 }
 
 export const useSettings = create<Settings>(() => ({
-  // API Key now lives encrypted in the server; only a non-secret configured sentinel is used here.
-  apiKey: null,
+  deepseekConfigured: false,
   locale: initialLocale(),
   location: initialLocation(),
   themePreference: initialThemePreference(),
@@ -323,9 +322,8 @@ export const setTtsVoice = (ttsVoice: TtsVoice) => {
   schedulePreferenceSync()
 }
 
-export const setApiKey = (apiKey: string | null) => {
-  write(KEYS.apiKey, null)
-  useSettings.setState({ apiKey: apiKey ? 'configured' : null })
+export const setDeepSeekConfigured = (deepseekConfigured: boolean) => {
+  useSettings.setState({ deepseekConfigured })
 }
 
 export const setModel = (model: ChatModel) => {

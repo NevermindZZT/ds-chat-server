@@ -45,7 +45,7 @@ export const ModelMenu = ({
   useDismiss(open, [anchorRef, floatingRef], () => setOpen(false), { captureEscape: true })
 
   const effortLabel = t(EFFORT_LABEL_KEYS[effort])
-  const label = `${info.shortName} · ${effortLabel}`
+  const label = `${info.shortName} · ${effortLabel}${info.available ? '' : ` · ${t('providerNotConfigured')}`}`
 
   return (
     <>
@@ -85,17 +85,31 @@ export const ModelMenu = ({
                         type="button"
                         role="radio"
                         aria-checked={item.id === model}
-                        className={clsx(styles.model, item.id === model && styles.modelSelected)}
+                        aria-disabled={!item.available || undefined}
+                        disabled={!item.available}
+                        className={clsx(
+                          styles.model,
+                          item.id === model && styles.modelSelected,
+                          !item.available && styles.modelUnavailable
+                        )}
                         onClick={() => onModelChange(item.id)}
                       >
                         <span className={styles.modelText}>
                           <span className={styles.modelName}>{item.name}</span>
                           <span className={styles.modelDesc}>
-                            {item.descriptionKey
-                              ? t(item.descriptionKey)
-                              : [item.providerName, item.vision ? t('modelCapabilityVision') : null]
-                                  .filter(Boolean)
-                                  .join(' · ')}
+                            {[
+                              item.descriptionKey
+                                ? t(item.descriptionKey)
+                                : [
+                                    item.providerName,
+                                    item.vision ? t('modelCapabilityVision') : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · '),
+                              item.available ? null : t('providerNotConfigured'),
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
                           </span>
                         </span>
                         {item.id === model ? (

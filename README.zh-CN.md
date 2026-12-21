@@ -38,9 +38,9 @@ docker compose -f compose.hub.yaml pull
 docker compose -f compose.hub.yaml up -d
 ```
 
-`CHAT_SERVER_IMAGE_TAG` 用于选择镜像标签（默认 `0.4.2`，可设为 `latest` 使用最新发布版本）。在 **设置 → 数据管理** 配置 DeepSeek API Key，也可以在 `.env` 设置 `DEEPSEEK_API_KEY`；自定义模型的搜索还可以在 **设置 → 数据管理 → 联网搜索** 配置 Tavily Key，或设置 `TAVILY_API_KEY` 环境变量。用户输入的 API Key 会加密后保存在服务端。SQLite 数据库、上传原件、Skills 和自动生成的加密密钥都保存在持久化 `chat_data` 卷（容器内 `/data`）。
+`CHAT_SERVER_IMAGE_TAG` 用于选择镜像标签（默认 `0.4.2`，可设为 `latest` 使用最新发布版本）。在 **设置 → 数据管理** 配置 DeepSeek API Key，或设置 `DEEPSEEK_API_KEY` 环境变量，用于 DeepSeek 内置模型、语音输入和朗读；只使用自定义模型供应商时不需要 DeepSeek Key。自定义模型的搜索还可以在 **设置 → 数据管理 → 联网搜索** 配置 Tavily Key，或设置 `TAVILY_API_KEY` 环境变量。用户输入的 API Key 会加密后保存在服务端。SQLite 数据库、上传原件、Skills 和自动生成的加密密钥都保存在持久化 `chat_data` 卷（容器内 `/data`）。
 
-运行时镜像基于 Alpine，仅包含已构建的网站、单文件服务端 bundle（`dist-server/server.mjs`）和 `better-sqlite3` 的原生文件，不包含构建工具、pnpm、DSH 插件工作区或其余 `node_modules`。启动时入口脚本会修正数据目录（包括旧版 root 归属的数据卷或 bind mount）的所有者，然后以非 root 的 `node` 用户运行服务。压缩后的镜像约 68 MB；`docker images` 显示的是未压缩层大小，主要由 Node.js 二进制构成，因此会更大。如果白名单中的 stdio MCP Server 需要 pnpm 或镜像内没有的其他可执行程序，请基于发布镜像构建自定义镜像并安装所需工具。
+运行时镜像基于 Alpine，包含已构建的网站、单文件服务端 bundle（`dist-server/server.mjs`）、`dist-server/ocr` 下的 OCR worker、WASM 核心与中英文 best_int 语言包，以及 `better-sqlite3` 原生文件；不包含构建工具、pnpm、DSH 插件工作区或其余 `node_modules`。启动时入口脚本会修正数据目录（包括旧版 root 归属的数据卷或 bind mount）的所有者，然后以非 root 的 `node` 用户运行服务。`docker images` 显示的是未压缩层大小，主要由 Node.js 二进制、OCR 资源和打包后的服务端代码构成。如果白名单中的 stdio MCP Server 需要 pnpm 或镜像内没有的其他可执行程序，请基于发布镜像构建自定义镜像并安装所需工具。
 
 Compose 默认只绑定本机回环地址。若要公网访问，应通过反向代理提供 HTTPS，并按部署方式设置 `COOKIE_SECURE=true`、`TRUST_PROXY=true`。公开提供服务时还需评估适用的内容安全和服务提供者义务。备份时请先停止容器，确保 SQLite WAL 检查点完成，再备份**整个 `chat_data` 卷**，其中既有 `chat.sqlite` 也有附件文件。
 
@@ -75,8 +75,9 @@ chat.example.com {
 ## 功能
 
 - **Chat Demo 功能**：多会话、自动标题、编辑/重新生成/继续、消息分支、流式回答、思考过程展示、网页搜索、URL 阅读、引用、文件、内容安全、语音转写/朗读、Markdown/KaTeX/Mermaid、中英文、浅色/深色和响应式布局。
-- **模型与思考等级**：输入框左侧可选择 DeepSeek Flash（支持图片）、DeepSeek V4 Pro，或自定义供应商提供的模型，并通过滑动条选择关闭 / 低 / 高 / 最高四档思考等级。会话内切换只影响该会话；**设置 → 通用设置** 配置新会话默认值。所选模型不支持图片时会拒绝图片上传，历史图片也不会发给该模型。
-- **模型服务**：在 **设置 → 模型服务** 接入 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 兼容服务。每个供应商保存加密 API Key、Base URL 和模型列表（上下文窗口、最大输出、图片/文档、思考等级、服务端搜索、续写）。从上游拉取模型列表后勾选需要添加的模型，上下文窗口、输出上限与能力会自动填入并可继续调整。模型在输入框里显示为 `provider/model`。默认只允许公网 HTTPS；仅在接入 Ollama、LM Studio 等自建网关时开启「允许本地/内网地址」。Chat Completions 不支持文档附件，assistant 前缀续写仅 Anthropic Messages 支持。
+- **模型与思考等级**：输入框左侧可选择 DeepSeek Flash（支持图片）、DeepSeek V4 Pro，或自定义供应商提供的模型，并通过滑动条选择关闭 / 低 / 高 / 最高四档思考等级。会话内切换只影响该会话；**设置 → 通用设置** 配置新会话默认值。当前默认模型不可用但存在其他可用模型时，新会话会自动切换到第一个可用模型；选择器中不可用的模型会被禁用。未配置 DeepSeek Key 时，语音输入和朗读按钮会被禁用并提示原因。所选模型不支持图片时会拒绝图片上传，历史图片也不会发给该模型。
+- **模型服务**：在 **设置 → 模型服务** 接入 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 兼容服务。每个供应商保存加密 API Key、Base URL 和模型列表（上下文窗口、最大输出、图片、原生文档、文档处理方式、思考等级、服务端搜索、续写）。从上游拉取模型列表后勾选需要添加的模型，上下文窗口、输出上限与能力会自动填入并可继续调整。模型在输入框里显示为 `provider/model`。默认只允许公网 HTTPS；仅在接入 Ollama、LM Studio 等自建网关时开启「允许本地/内网地址」。自定义供应商可以独立使用，不要求 DeepSeek Key。Chat Completions 不支持原生文档附件，assistant 前缀续写仅 Anthropic Messages 支持。
+- **文档处理**：原生不支持文档的模型也可以通过服务端提取处理 PDF、DOCX、PPTX、XLSX、CSV/TSV、Markdown、纯文本和源代码。`自动` 在模型支持原生文件时优先直传；否则在提取文本/OCR 后，如果全文能放入模型上下文窗口就完整注入；放不下时会自动提供文档目录和章节读取工具，让模型自行读取完整文档，而不是只收到一段被截断的节选。扫描版 PDF 会以页面图片发送给视觉模型，或为纯文本模型执行本地中英文 OCR。每个模型可强制选择 `文本提取`（按上下文预算截断）、`页面图片`、`分块检索`（始终按需检索）或 `不处理文档`。DOCX 和文本文档会按标题样式/大纲级别、编号标题或段落边界拆分为章节；PDF 按页、PPTX 按幻灯片、XLSX 按工作表组织。支持工具调用的模型会获得 `list_document_structure`、`search_document` 和 `read_document_section`（单次可读取多个章节），并保留 `read_document_page` 兼容单页读取，以便读完全部章节并引用页码/章节。旧版 `.doc/.ppt/.xls`、加密 PDF，以及既没有可提取文本也没有可用图片的文档会给出明确错误。
 - **搜索后端**：自定义模型可在 **设置 → 数据管理 → 联网搜索** 选择 DeepSeek 或 Tavily；**自动** 优先使用已配置的 DeepSeek，未配置时回退 Tavily。Tavily 每月提供 1,000 credits 免费额度：basic 搜索 1 credit/次，advanced 2 credits/次，抓取网页每 5 个 URL 1 credit。中文查询可优先中国站点。搜索结果继续显示为来源卡片，并要求模型用 `[n]` 在正文内引用，界面会渲染成与 DeepSeek 一致的引用角标。DeepSeek 原生模型仍使用其内置服务端搜索与引用。
 - **账号偏好同步**：默认模型、思考等级、位置、朗读音色、智能搜索开关、生成式界面开关和内容宽度按账号保存，换设备登录后自动恢复；主题和界面语言仍按设备保存。内容宽度可在 **设置 → 通用设置** 选择自动（840/712）、紧凑 720、标准 840、宽 1080、超宽 1320 或铺满，窄屏与手机始终使用自适应布局。
 - **服务端持久化**：账户、加密 API 凭证、会话及分支、上传文件原件、历史 ZIP 导入导出和性能指标。

@@ -4,6 +4,11 @@ import type { TranslationKey } from '../i18n/index.js'
 
 export type ModelSearchMode = 'server' | 'client' | 'none'
 
+/** 文档处理方式：auto 原生优先再文本/图片，text 只提取文本，images 页面图片，retrieval 长文档检索，none 禁用。 */
+export type DocumentMode = 'auto' | 'text' | 'images' | 'retrieval' | 'none'
+
+export const DOCUMENT_MODES: DocumentMode[] = ['auto', 'text', 'images', 'retrieval', 'none']
+
 /** 模型目录；服务端 `/api/v1/models` 为准，请求失败时回落到内置 DeepSeek。 */
 export type ModelInfo = {
   /** 内置 DeepSeek 为裸 ID；自定义供应商为 `provider/model` */
@@ -13,12 +18,16 @@ export type ModelInfo = {
   name: string
   /** 输入框胶囊里的短名 */
   shortName: string
+  /** 当前账号是否配置了该模型所属服务；未配置的模型会显示但不能用于发送。 */
+  available: boolean
   /** 内置模型的说明文案；自定义供应商显示供应商名 */
   descriptionKey?: TranslationKey
   contextWindow: number
   maxTokens: number
   vision: boolean
-  documents: boolean
+  /** 上游协议是否支持原生文件块。 */
+  nativeDocuments: boolean
+  documentMode: DocumentMode
   reasoning: ReasoningEffort[]
   search: ModelSearchMode
   /** 是否支持续写（assistant 前缀） */
@@ -35,11 +44,13 @@ export const FALLBACK_MODELS: ModelInfo[] = [
     providerName: 'DeepSeek',
     name: 'DeepSeek Flash',
     shortName: 'Flash',
+    available: true,
     descriptionKey: 'modelDescriptionFlash',
     contextWindow: 1_000_000,
     maxTokens: 384_000,
     vision: true,
-    documents: true,
+    nativeDocuments: true,
+    documentMode: 'auto',
     reasoning: ALL_EFFORTS,
     search: 'server',
     prefix: true,
@@ -51,11 +62,13 @@ export const FALLBACK_MODELS: ModelInfo[] = [
     providerName: 'DeepSeek',
     name: 'DeepSeek V4 Pro',
     shortName: 'V4 Pro',
+    available: true,
     descriptionKey: 'modelDescriptionV4Pro',
     contextWindow: 1_000_000,
     maxTokens: 384_000,
     vision: false,
-    documents: true,
+    nativeDocuments: true,
+    documentMode: 'auto',
     reasoning: ALL_EFFORTS,
     search: 'server',
     prefix: true,
@@ -103,6 +116,9 @@ let pending: Promise<void> | null = null
 const readSearch = (value: unknown): ModelSearchMode =>
   value === 'server' || value === 'client' || value === 'none' ? value : 'none'
 
+const readDocumentMode = (value: unknown): DocumentMode =>
+  DOCUMENT_MODES.includes(value as DocumentMode) ? (value as DocumentMode) : 'auto'
+
 const readModel = (value: unknown): ModelInfo | null => {
   if (typeof value !== 'object' || value === null) {
     return null
@@ -123,6 +139,8 @@ const readModel = (value: unknown): ModelInfo | null => {
         : 'Provider',
     name,
     shortName: fallback?.shortName ?? name,
+    available:
+      typeof item.available === 'boolean' ? item.available : (fallback?.available ?? true),
     descriptionKey: fallback?.descriptionKey,
     contextWindow:
       typeof item.contextWindow === 'number' && item.contextWindow > 0
@@ -133,7 +151,13 @@ const readModel = (value: unknown): ModelInfo | null => {
         ? item.maxTokens
         : (fallback?.maxTokens ?? 8192),
     vision: item.vision === true,
-    documents: item.documents === true,
+    nativeDocuments:
+      typeof item.nativeDocuments === 'boolean'
+        ? item.nativeDocuments
+        : typeof item.documents === 'boolean'
+          ? item.documents
+          : (fallback?.nativeDocuments ?? false),
+    documentMode: readDocumentMode(item.documentMode),
     reasoning: Array.isArray(item.reasoning)
       ? item.reasoning.filter(isReasoningEffort)
       : (fallback?.reasoning ?? ['off']),
