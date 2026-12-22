@@ -532,7 +532,7 @@ async function cleanupUnusedAttachments(userId) {
   await purgeOrphanDocumentExtractions(userId)
 }
 
-app.get('/api/v1/health', async () => ({ ok: true, version: '0.5.0' }))
+app.get('/api/v1/health', async () => ({ ok: true, version: '0.5.1' }))
 
 app.post('/api/v1/auth/login', async (request, reply) => {
   if (loginIsLimited(request.ip)) {
