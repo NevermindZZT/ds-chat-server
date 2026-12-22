@@ -1,4 +1,5 @@
 import { GENUI_SYSTEM_PROMPT } from './genui-prompt.js'
+import { isGenuiFenceLanguage } from '../shared/genui-fence-language.js'
 
 /**
  * GenUI：把模型正文里的 dsh-ui 围栏作为受控交互组件展示。
@@ -15,11 +16,6 @@ export const genuiDeploymentEnabled = () => {
 
 export const genuiUserEnabled = (preferences) => preferences?.genui !== false
 
-
-const normalizeFenceLanguage = (info) => {
-  const token = String(info ?? '').trim().split(/\s+/)[0] ?? ''
-  return token.toLowerCase().replace(/[>]+$/, '')
-}
 
 const isClosingFence = (line, char, minimumLength) => {
   const match = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/)
@@ -53,7 +49,7 @@ export const stripClosedGenuiFences = (text) => {
 
     const char = open[1][0]
     const length = open[1].length
-    if (char === '`' && normalizeFenceLanguage(open[2]) === 'dsh-ui') {
+    if (isGenuiFenceLanguage(String(open[2] ?? '').trim().split(/\s+/)[0])) {
       let closing = -1
       for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
         const candidate = lines[cursor].replace(/\r?\n$/, '')

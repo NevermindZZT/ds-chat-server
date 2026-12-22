@@ -747,8 +747,12 @@ async function runToolCalls({
 
     const qualifiedName = qualifiedNames.get(toolUse.block.name)
     if (!qualifiedName) {
+      const hint =
+        toolUse.block.name === 'dsh-ui'
+          ? ' "dsh-ui" is a code-fence label, not a tool. Never call it as a tool; to render UI, write a plain dsh-ui fenced JSON block in your answer.'
+          : ''
       const message =
-        'This tool is not enabled or is not available for this request. No tool was executed.'
+        `This tool is not enabled or is not available for this request. No tool was executed.${hint}`
       results.push({ ...toolErrorResult(toolUse, message), error: message })
       continue
     }
@@ -774,146 +778,249 @@ async function runToolCalls({
   return results
 }
 
-const writeActivityBlock = async (output, index, contentBlock, signal) => {
+const writeActivityStart = async (output, index, contentBlock, signal) => {
   await output.write(
     'message',
     { type: 'content_block_start', index, content_block: contentBlock },
     signal
   )
+}
+
+const writeActivityBlock = async (output, index, contentBlock, signal) => {
+  await writeActivityStart(output, index, contentBlock, signal)
   await output.write('message', { type: 'content_block_stop', index }, signal)
 }
 
+const toolErrorMessage = (result) => {
+  if (typeof result?.error === 'string' && result.error) {
+    return result.error
+  }
+  if (result?.is_error === true && Array.isArray(result.content)) {
+    const part = result.content.find((item) => item?.type === 'text' && typeof item.text === 'string')
+    if (part) {
+      return part.text.slice(0, 1000)
+    }
+  }
+  return undefined
+}
+
+const toolSucceeded = (result) => !(result?.error || result?.is_error === true)
+
+const resolveToolPresentation = (toolUse, { builtinByName, qualifiedNames, byQualifiedName }) => {
+  const name = toolUse.block.name
+  const builtin = builtinByName?.get(name)
+  if (builtin) {
+    return {
+      mode: name === 'web_search' || name === 'read_url' ? name : 'activity',
+      source: 'builtin',
+      serverName: builtin.serverName || 'Built-in tool',
+      toolName: name,
+    }
+  }
+  const qualifiedName = qualifiedNames.get(name)
+  const metadata = qualifiedName ? byQualifiedName.get(qualifiedName) : undefined
+  if (metadata) {
+    return {
+      mode: 'activity',
+      source: 'mcp',
+      serverName: metadata.serverName ?? metadata.serverId ?? 'MCP server',
+      toolName: metadata.name ?? qualifiedName ?? name,
+    }
+  }
+  return {
+    mode: 'unknown',
+    source: 'unknown',
+    serverName: '',
+    toolName: typeof name === 'string' && name ? name : 'unknown',
+  }
+}
+
 /**
- * 把内置联网工具与 MCP 工具的执行结果显示给浏览器：
- * 内置工具合成 DeepSeek 的 server_tool_use / web_search_tool_result / web_fetch_tool_result 块，
- * 复用现有的来源卡片与历史展示，不影响模型上下文。
+ * 工具执行前先发送进行中状态；内置联网工具沿用 server_tool_use 的进行中展示，
+ * 其余工具以 running 的 mcp_tool_activity 留待完成时更新，避免轮次切换期间界面空白。
  */
-async function writeToolActivityBlocks({
+async function writeToolStarts({
   output,
   toolUses,
-  toolResults,
-  qualifiedNames,
   tools,
+  qualifiedNames,
   builtinByName,
+  mayExecute,
   signal,
   firstIndex,
 }) {
   const byQualifiedName = new Map(tools.map((tool) => [tool.qualifiedName, tool]))
+  const starts = []
+  let index = firstIndex
+  for (const toolUse of toolUses) {
+    const presentation = resolveToolPresentation(toolUse, {
+      builtinByName,
+      qualifiedNames,
+      byQualifiedName,
+    })
+    if (!mayExecute || toolUse.inputError || presentation.mode === 'unknown') {
+      starts.push({ presentation, started: false })
+      continue
+    }
+    const input = toolUse.block.input ?? {}
+    if (presentation.mode === 'web_search') {
+      const queries = typeof input.query === 'string' && input.query ? [input.query] : []
+      await writeActivityBlock(
+        output,
+        index++,
+        {
+          type: 'server_tool_use',
+          id: toolUse.block.id,
+          name: 'deepseek_web_search',
+          input: { action: 'search', queries },
+          caller: { type: 'direct' },
+          kind: 'search',
+          backend: 'deepseek',
+        },
+        signal
+      )
+      starts.push({ presentation, started: true })
+      continue
+    }
+    if (presentation.mode === 'read_url') {
+      await writeActivityBlock(
+        output,
+        index++,
+        {
+          type: 'server_tool_use',
+          id: toolUse.block.id,
+          name: 'deepseek_read_url',
+          input: { action: 'read_link', url: input.url },
+          caller: { type: 'direct' },
+          kind: 'read_link',
+          backend: 'deepseek',
+        },
+        signal
+      )
+      starts.push({ presentation, started: true })
+      continue
+    }
+    const activityIndex = index++
+    await writeActivityStart(
+      output,
+      activityIndex,
+      {
+        type: 'mcp_tool_activity',
+        id: toolUse.block.id,
+        serverName: presentation.serverName,
+        toolName: presentation.toolName,
+        status: 'running',
+        source: presentation.source,
+      },
+      signal
+    )
+    starts.push({ presentation, started: true, activityIndex })
+  }
+  return { starts, index }
+}
+
+/** 工具完成后写入结果；未执行（预算用尽、未知工具、非法参数）的调用明确显示为失败。 */
+async function writeToolCompletions({
+  output,
+  toolUses,
+  toolResults,
+  starts,
+  signal,
+  firstIndex,
+}) {
   let index = firstIndex
   for (let position = 0; position < toolUses.length; position += 1) {
     const toolUse = toolUses[position]
     const result = toolResults[position]
-    const builtin = builtinByName?.get(toolUse.block.name)
-    if (builtin) {
-      const input = toolUse.block.input ?? {}
-      if (toolUse.block.name === 'web_search') {
-        const queries = typeof input.query === 'string' && input.query ? [input.query] : []
-        await writeActivityBlock(
-          output,
-          index++,
-          {
-            type: 'server_tool_use',
-            id: toolUse.block.id,
-            name: 'deepseek_web_search',
-            input: { action: 'search', queries },
-            caller: { type: 'direct' },
-            kind: 'search',
-            backend: result?.backend ?? 'deepseek',
-          },
-          signal
-        )
-        const content = result?.error
-          ? [{ type: 'web_search_tool_result_error', error_code: 'unavailable' }]
-          : (result?.display?.results ?? []).map((item) => ({
-              type: 'web_search_result',
-              title: item.title ?? '',
-              url: item.url ?? '',
-              snippet: item.snippet ?? '',
-              site_name: item.site_name ?? null,
-              site_icon: item.site_icon ?? null,
-              page_age: item.page_age ?? null,
-              encrypted_content: '',
-            }))
-        await writeActivityBlock(
-          output,
-          index++,
-          {
-            type: 'web_search_tool_result',
-            tool_use_id: toolUse.block.id,
-            content,
-            kind: 'search',
-            backend: result?.backend ?? 'deepseek',
-            // 该结果由服务端按 [n] 编号，前端据此把正文里的 [n] 映射为来源引用。
-            numbered: true,
-          },
-          signal
-        )
-      } else if (toolUse.block.name === 'read_url') {
-        await writeActivityBlock(
-          output,
-          index++,
-          {
-            type: 'server_tool_use',
-            id: toolUse.block.id,
-            name: 'deepseek_read_url',
-            input: { action: 'read_link', url: input.url },
-            caller: { type: 'direct' },
-            kind: 'read_link',
-            backend: result?.backend ?? 'deepseek',
-          },
-          signal
-        )
-        const content = result?.error
-          ? { type: 'web_fetch_tool_result_error', error_code: 'unavailable' }
-          : {
-              type: 'web_fetch_result',
-              url: result?.display?.url ?? input.url,
-              content: {
-                type: 'document',
-                source: { type: 'text', media_type: 'text/plain', data: '' },
-                title: result?.display?.title ?? null,
-              },
-              published_at: null,
-            }
-        await writeActivityBlock(
-          output,
-          index++,
-          {
-            type: 'web_fetch_tool_result',
-            tool_use_id: toolUse.block.id,
-            content,
-            kind: 'read_link',
-          },
-          signal
-        )
-      } else {
-        await writeActivityBlock(
-          output,
-          index++,
-          {
-            type: 'mcp_tool_activity',
-            id: toolUse.block.id,
-            serverName: builtin?.serverName || 'Built-in tool',
-            toolName: toolUse.block.name,
-            status: result?.error ? 'error' : 'done',
-          },
-          signal
-        )
-      }
+    const start = starts[position]
+    const presentation = start.presentation
+    if (presentation.mode === 'web_search' && start.started) {
+      const content = result?.error
+        ? [{ type: 'web_search_tool_result_error', error_code: 'unavailable' }]
+        : (result?.display?.results ?? []).map((item) => ({
+            type: 'web_search_result',
+            title: item.title ?? '',
+            url: item.url ?? '',
+            snippet: item.snippet ?? '',
+            site_name: item.site_name ?? null,
+            site_icon: item.site_icon ?? null,
+            page_age: item.page_age ?? null,
+            encrypted_content: '',
+          }))
+      await writeActivityBlock(
+        output,
+        index++,
+        {
+          type: 'web_search_tool_result',
+          tool_use_id: toolUse.block.id,
+          content,
+          kind: 'search',
+          backend: result?.backend ?? 'deepseek',
+          // 该结果由服务端按 [n] 编号，前端据此把正文里的 [n] 映射为来源引用。
+          numbered: true,
+        },
+        signal
+      )
       continue
     }
-
-    const qualifiedName = qualifiedNames.get(toolUse.block.name)
-    const metadata = qualifiedName ? byQualifiedName.get(qualifiedName) : undefined
+    if (presentation.mode === 'read_url' && start.started) {
+      const input = toolUse.block.input ?? {}
+      const content = result?.error
+        ? { type: 'web_fetch_tool_result_error', error_code: 'unavailable' }
+        : {
+            type: 'web_fetch_result',
+            url: result?.display?.url ?? input.url,
+            content: {
+              type: 'document',
+              source: { type: 'text', media_type: 'text/plain', data: '' },
+              title: result?.display?.title ?? null,
+            },
+            published_at: null,
+          }
+      await writeActivityBlock(
+        output,
+        index++,
+        {
+          type: 'web_fetch_tool_result',
+          tool_use_id: toolUse.block.id,
+          content,
+          kind: 'read_link',
+        },
+        signal
+      )
+      continue
+    }
+    if (start.activityIndex !== undefined) {
+      const succeeded = toolSucceeded(result)
+      const error = succeeded ? undefined : (toolErrorMessage(result) ?? 'The tool call failed.')
+      await output.write(
+        'message',
+        {
+          type: 'content_block_delta',
+          index: start.activityIndex,
+          delta: {
+            type: 'mcp_tool_activity_delta',
+            status: succeeded ? 'done' : 'error',
+            ...(error ? { error } : {}),
+          },
+        },
+        signal
+      )
+      await output.write('message', { type: 'content_block_stop', index: start.activityIndex }, signal)
+      continue
+    }
+    const error = toolErrorMessage(result) ?? 'The tool was not executed.'
     await writeActivityBlock(
       output,
       index++,
       {
         type: 'mcp_tool_activity',
         id: toolUse.block.id,
-        serverName: metadata?.serverName ?? metadata?.serverId ?? 'MCP server',
-        toolName: metadata?.name ?? qualifiedName ?? toolUse.block.name,
-        status: result?.is_error === true ? 'error' : 'done',
+        serverName: presentation.serverName,
+        toolName: presentation.toolName,
+        status: 'error',
+        source: presentation.source,
+        error,
       },
       signal
     )
@@ -1104,6 +1211,17 @@ export async function streamDeepSeekWithMcp({
     messages.push({ role: 'assistant', content: round.assistantContent })
     toolRounds += 1
     const mayExecute = toolRounds <= toolRoundLimit && includeTools
+    const started = await writeToolStarts({
+      output,
+      toolUses: round.toolUses,
+      tools: mcpTools ?? [],
+      qualifiedNames,
+      builtinByName,
+      mayExecute,
+      signal,
+      firstIndex: activityIndex,
+    })
+    activityIndex = started.index
     let toolResults
     try {
       toolResults = await runToolCalls({
@@ -1128,13 +1246,11 @@ export async function streamDeepSeekWithMcp({
         toolErrorResult(toolUse, error instanceof Error ? error.message : 'The tool call failed.')
       )
     }
-    activityIndex = await writeToolActivityBlocks({
+    activityIndex = await writeToolCompletions({
       output,
       toolUses: round.toolUses,
       toolResults,
-      qualifiedNames,
-      tools: mcpTools ?? [],
-      builtinByName,
+      starts: started.starts,
       signal,
       firstIndex: activityIndex,
     })

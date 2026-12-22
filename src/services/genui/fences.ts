@@ -1,11 +1,8 @@
 /** dsh-ui 围栏识别与纯文本提取（复制、朗读时去掉界面 JSON）。 */
+import { isGenuiFenceLanguage } from '../../../shared/genui-fence-language.js'
 
-export const isGenuiFence = (lang: string | null | undefined): boolean => {
-  if (!lang) {
-    return false
-  }
-  return /^dsh-ui>?$/.test(lang.trim().toLowerCase())
-}
+export const isGenuiFence = (lang: string | null | undefined): boolean =>
+  isGenuiFenceLanguage(lang)
 
 const isClosingFence = (line: string, char: string, minimumLength: number): boolean => {
   const match = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/)
@@ -31,7 +28,7 @@ export const stripGenuiFences = (text: string): string => {
     }
     const char = open[1][0]
     const length = open[1].length
-    if (char === '`' && isGenuiFence(open[2].trim().split(/\s+/)[0])) {
+    if (isGenuiFence(open[2].trim().split(/\s+/)[0])) {
       let closing = -1
       for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
         const candidate = lines[cursor].replace(/\r?\n$/, '')

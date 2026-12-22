@@ -192,15 +192,37 @@ const StepItem = ({
 
 const McpToolRow = ({ step, isLast }: { step: McpToolStep; isLast: boolean }) => {
   const t = useTranslate()
-  const failed = step.activity.status === 'error'
+  const activity = step.activity
+  const failed = activity.status === 'error'
+  const running = activity.status === 'running'
+  // 旧会话没有 source：此前只有未知工具会落到 MCP server 兜底名，据此兼容旧记录。
+  const source = activity.source ?? (activity.serverName === 'MCP server' ? 'unknown' : 'mcp')
+  const labelKey =
+    source === 'unknown'
+      ? 'unknownTool'
+      : source === 'mcp'
+        ? failed
+          ? 'mcpToolError'
+          : running
+            ? 'mcpToolRunning'
+            : 'mcpToolDone'
+        : failed
+          ? 'toolError'
+          : running
+            ? 'toolRunning'
+            : 'toolDone'
+  const detail =
+    source === 'unknown' ? activity.toolName : `${activity.serverName} / ${activity.toolName}`
   return (
     <div className={clsx(styles.row, !isLast && styles.withLine)}>
       <span className={styles.rowIcon}>
         {failed ? <IconBrowseWarningOutline16 /> : <IconBrowseOutline16 />}
       </span>
-      <span className={styles.summary}>
-        {t(failed ? 'mcpToolError' : 'mcpToolDone')}: {step.activity.serverName} /{' '}
-        {step.activity.toolName}
+      <span
+        className={clsx(styles.summary, running && styles.shimmer)}
+        title={failed ? activity.error : undefined}
+      >
+        {t(labelKey)}: {detail}
       </span>
     </div>
   )

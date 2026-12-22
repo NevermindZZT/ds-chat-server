@@ -67,6 +67,13 @@ export const applyEvent = (reply, event, now, blockIndexes) => {
         if (block.type === 'text' && delta.type === 'citations_delta') {
           return { ...block, citations: [...(block.citations ?? []), delta.citation] }
         }
+        if (block.type === 'mcp_tool_activity' && delta.type === 'mcp_tool_activity_delta') {
+          return {
+            ...block,
+            status: delta.status,
+            ...(delta.error ? { error: delta.error } : {}),
+          }
+        }
         return block
       })
     }
@@ -103,6 +110,9 @@ export const settleReply = (reply, status, now, error) => ({
   blocks: reply.blocks.flatMap((block) => {
     if (reply.stopReason === 'refusal' && (block.type === 'thinking' || block.type === 'text')) {
       return []
+    }
+    if (block.type === 'mcp_tool_activity' && block.status === 'running') {
+      return [{ ...block, status: 'error' }]
     }
     return block.type === 'thinking' && block.startedAt !== undefined && block.endedAt === undefined
       ? [{ ...block, endedAt: now }]

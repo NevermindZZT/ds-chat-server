@@ -146,7 +146,10 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
         !isString(value.id) ||
         !isString(value.serverName) ||
         !isString(value.toolName) ||
-        !['done', 'error'].includes(value.status as string)
+        !['running', 'done', 'error'].includes(value.status as string) ||
+        (value.source !== undefined &&
+          !['builtin', 'mcp', 'unknown'].includes(value.source as string)) ||
+        !isOptionalString(value.error)
       ) {
         return null
       }
@@ -170,6 +173,14 @@ const readDelta = (value: unknown): ContentBlockDelta | null => {
       return isString(value.signature) ? (value as ContentBlockDelta) : null
     case 'citations_delta':
       return isCitation(value.citation) ? (value as ContentBlockDelta) : null
+    case 'mcp_tool_activity_delta':
+      if (
+        !['done', 'error'].includes(value.status as string) ||
+        !isOptionalString(value.error)
+      ) {
+        return null
+      }
+      return value as ContentBlockDelta
     default:
       return null
   }

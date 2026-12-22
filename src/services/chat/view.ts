@@ -487,5 +487,8 @@ export const getAreaTitle = (
   if (last?.type === 'read_link' && last.links.some((link) => link.status === 'wip')) {
     return translate('readingLink')
   }
+  if (last?.type === 'mcp_tool' && last.activity.status === 'running') {
+    return translate(last.activity.source === 'mcp' ? 'mcpToolRunning' : 'toolRunning')
+  }
   return translate('messageThinking')
 }

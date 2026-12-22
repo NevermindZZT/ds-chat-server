@@ -211,7 +211,10 @@ export type McpToolActivityBlock = {
   id: string
   serverName: string
   toolName: string
-  status: 'done' | 'error'
+  status: 'running' | 'done' | 'error'
+  /** builtin 与 mcp 区分真实工具；unknown 是模型请求了未注册工具，不是 MCP 故障。 */
+  source?: 'builtin' | 'mcp' | 'unknown'
+  error?: string
 }
 
 export type OutputBlockStart =
@@ -227,6 +230,7 @@ export type ContentBlockDelta =
   | { type: 'signature_delta'; signature: string }
   | { type: 'citations_delta'; citation: TextCitation }
   | { type: 'input_json_delta'; partial_json: string }
+  | { type: 'mcp_tool_activity_delta'; status: 'done' | 'error'; error?: string }
 
 /** 流式事件：SSE 的 event 名与 JSON 的 type 相同，以 message_stop 结束，不发送 [DONE] */
 export type MessageStreamEvent =
