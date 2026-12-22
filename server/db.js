@@ -501,17 +501,63 @@ export async function getSession(userId, sessionId) {
   return { ...row, data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data }
 }
 
+/** 列出没有标题的会话，供启动时回填历史会话标题。 */
+export async function listUntitledSessions() {
+  const { rows } = await pool.query(
+    "SELECT user_id AS userId, session_id AS sessionId, data FROM chat_sessions WHERE coalesce(title, '') = ''"
+  )
+  return rows.map((row) => ({
+    userId: row.userId,
+    sessionId: row.sessionId,
+    data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data,
+  }))
+}
+
+/** 最近一次生成任务产生的非空标题，用于回填历史未命名会话。 */
+export async function latestGenerationJobTitle(userId, sessionId) {
+  const { rows } = await pool.query(
+    `SELECT title FROM generation_jobs
+     WHERE user_id=$1 AND session_id=$2 AND coalesce(trim(title), '') <> ''
+     ORDER BY created_at DESC LIMIT 1`,
+    [userId, sessionId]
+  )
+  return rows[0]?.title ?? ''
+}
+
+/** 仅当会话还没有标题时写入标题，不覆盖用户手动重命名，也不改动会话排序时间。 */
+export async function updateSessionTitleIfEmpty(userId, sessionId, title) {
+  const value = typeof title === 'string' ? title.trim().slice(0, 2000) : ''
+  if (!value || !sessionId) {
+    return false
+  }
+  const result = await pool.query(
+    `UPDATE chat_sessions
+     SET title=$3, data=json_set(data, '$.title', $3), revision=revision+1
+     WHERE user_id=$1 AND session_id=$2 AND coalesce(title, '') = ''`,
+    [userId, sessionId, value]
+  )
+  return result.rowCount > 0
+}
+
 export async function saveSession(userId, session) {
+  const title = session.title ?? ''
   const { rows } = await pool.query(
     `INSERT INTO chat_sessions(user_id,session_id,title,created_at,updated_at,data)
-     VALUES($1,$2,$3,$4,$5,$6)
-     ON CONFLICT(user_id,session_id) DO UPDATE SET title=EXCLUDED.title,updated_at=EXCLUDED.updated_at,
-       data=EXCLUDED.data,revision=chat_sessions.revision+1
+     VALUES($1,$2,$3,$4,$5,json_set($6,'$.title',$3))
+     ON CONFLICT(user_id,session_id) DO UPDATE SET
+       title=coalesce(nullif(EXCLUDED.title, ''), chat_sessions.title),
+       updated_at=EXCLUDED.updated_at,
+       data=json_set(
+         EXCLUDED.data,
+         '$.title',
+         coalesce(nullif(EXCLUDED.title, ''), chat_sessions.title)
+       ),
+       revision=chat_sessions.revision+1
      RETURNING revision`,
     [
       userId,
       session.id,
-      session.title ?? '',
+      title,
       session.createdAt ?? Date.now(),
       session.updatedAt ?? Date.now(),
       JSON.stringify(session),
@@ -578,10 +624,10 @@ export async function createGenerationJobRecord(job) {
 }
 
 export async function getGenerationJobRecord(userId, id) {
-  const { rows } = await pool.query(
-    'SELECT * FROM generation_jobs WHERE id=$1 AND user_id=$2',
-    [id, userId]
-  )
+  const { rows } = await pool.query('SELECT * FROM generation_jobs WHERE id=$1 AND user_id=$2', [
+    id,
+    userId,
+  ])
   return parseGenerationJob(rows[0])
 }
 

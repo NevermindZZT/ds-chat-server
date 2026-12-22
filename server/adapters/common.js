@@ -1,6 +1,8 @@
 /** 合并外部取消信号与超时信号 */
 export const combineSignal = (signal, timeoutMs) =>
-  signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
+  signal
+    ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    : AbortSignal.timeout(timeoutMs)
 
 /** 把事件字符串生成器包装成可被 fetch/SSE 消费的 byte stream。 */
 export const eventStream = (generator) => {
@@ -98,16 +100,15 @@ export const normalizeUsage = (usage) => {
     return emptyUsage()
   }
   const input = Number(usage.input_tokens ?? usage.prompt_tokens ?? 0) || 0
-  const cached = Number(
-    usage.cache_read_input_tokens ??
-      usage.cached_tokens ??
-      usage.prompt_tokens_details?.cached_tokens ??
-      usage.input_tokens_details?.cached_tokens ??
-      0
-  ) || 0
-  const created = Number(
-    usage.cache_creation_input_tokens ?? usage.cache_write_tokens ?? 0
-  ) || 0
+  const cached =
+    Number(
+      usage.cache_read_input_tokens ??
+        usage.cached_tokens ??
+        usage.prompt_tokens_details?.cached_tokens ??
+        usage.input_tokens_details?.cached_tokens ??
+        0
+    ) || 0
+  const created = Number(usage.cache_creation_input_tokens ?? usage.cache_write_tokens ?? 0) || 0
   const output = Number(usage.output_tokens ?? usage.completion_tokens ?? 0) || 0
   return {
     input_tokens: Math.max(0, input - cached),
@@ -156,7 +157,7 @@ const stripWrapping = (value) =>
     .trim()
 
 /** 标题兜底：模型没有给出可用标题时，退回首条用户消息的第一句，避免会话一直显示“新对话”。 */
-const fallbackTitle = (text) => {
+export const fallbackTitle = (text) => {
   const line =
     text
       .replace(/```[\s\S]*?```/g, ' ')
@@ -170,6 +171,39 @@ const fallbackTitle = (text) => {
     .replace(/[。.!！?？；;，,、]+$/, '')
     .trim()
     .slice(0, TITLE_FALLBACK_CHARS)
+}
+
+/** 从请求的首条用户文字推导标题兜底，供生成任务在模型没有返回标题时使用。 */
+export const fallbackTitleForRequest = (body) => fallbackTitle(firstUserText(body)) || null
+
+/**
+ * 从会话首条用户消息推导标题兜底。
+ * 纯图片/文件消息没有文字时使用第一个附件名，避免会话一直显示“新对话”。
+ */
+export const fallbackTitleForSession = (session) => {
+  const messages = Array.isArray(session?.messages) ? session.messages : []
+  for (const message of messages) {
+    if (message?.role !== 'user') {
+      continue
+    }
+    const content = typeof message.content === 'string' ? message.content : ''
+    const title = fallbackTitle(content)
+    if (title) {
+      return title
+    }
+    const file = Array.isArray(message.files)
+      ? message.files.find((item) => typeof item?.name === 'string' && item.name.trim())
+      : null
+    if (file) {
+      const name = stripWrapping(file.name)
+        .replace(/\.[^.]+$/, '')
+        .trim()
+      if (name) {
+        return name.slice(0, TITLE_FALLBACK_CHARS)
+      }
+    }
+  }
+  return null
 }
 
 /** 会话标题：用同一供应商的小请求生成，失败不阻塞主回答。 */

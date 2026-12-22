@@ -4,14 +4,19 @@ import {
   createGenerationJobRecord,
   finishGenerationJobRecord,
   findActiveGenerationJob,
+  getSession,
   getGenerationJobRecord,
   getGenerationJobRecordById,
+  latestGenerationJobTitle,
   listActiveGenerationJobs,
   listGenerationJobRecords,
+  listUntitledSessions,
   markGenerationJobCancellation,
   markGenerationJobRunning,
+  updateSessionTitleIfEmpty,
   updateGenerationJobSnapshot,
 } from './db.js'
+import { fallbackTitleForSession } from './adapters/common.js'
 
 const EVENT_TYPES = new Set([
   'message_start',
@@ -52,7 +57,12 @@ export class GenerationSubscription {
   #onOverflow
   #onClose
 
-  constructor({ maxItems = SUBSCRIPTION_MAX_ITEMS, maxBytes = SUBSCRIPTION_MAX_BYTES, onOverflow, onClose } = {}) {
+  constructor({
+    maxItems = SUBSCRIPTION_MAX_ITEMS,
+    maxBytes = SUBSCRIPTION_MAX_BYTES,
+    onOverflow,
+    onClose,
+  } = {}) {
     this.maxItems = maxItems
     this.maxBytes = maxBytes
     this.#onOverflow = onOverflow
@@ -65,7 +75,13 @@ export class GenerationSubscription {
     }
     const size = itemBytes(item)
     if (this.#items.length >= this.maxItems || this.#bytes + size > this.maxBytes) {
-      this.#fail(new GenerationError('Generation event stream is too far behind.', 'generation_subscriber_overflow', 429))
+      this.#fail(
+        new GenerationError(
+          'Generation event stream is too far behind.',
+          'generation_subscriber_overflow',
+          429
+        )
+      )
       this.#onOverflow?.()
       return false
     }
@@ -199,6 +215,8 @@ const jobView = (job) => ({
 
 const terminal = (status) => !['queued', 'running'].includes(status)
 
+const normalizeTitle = (value) => (typeof value === 'string' ? value.trim().slice(0, 2000) : '')
+
 export function createGenerationRuntime({ log = () => {} } = {}) {
   const active = new Map()
 
@@ -258,14 +276,22 @@ export function createGenerationRuntime({ log = () => {} } = {}) {
     )
   }
 
+  const persistSessionTitle = async (runtime, title) => {
+    if (!runtime.sessionId || !title) {
+      return
+    }
+    try {
+      await updateSessionTitleIfEmpty(runtime.userId, runtime.sessionId, title)
+    } catch (error) {
+      log({ err: error, generationId: runtime.id }, 'Unable to persist session title')
+    }
+  }
+
   const scheduleSnapshot = (runtime) => {
     if (runtime.persistTimer || runtime.finalized) {
       return
     }
-    runtime.persistTimer = setTimeout(
-      () => persistSnapshot(runtime),
-      SNAPSHOT_PERSIST_INTERVAL_MS
-    )
+    runtime.persistTimer = setTimeout(() => persistSnapshot(runtime), SNAPSHOT_PERSIST_INTERVAL_MS)
     runtime.persistTimer.unref?.()
   }
 
@@ -280,9 +306,10 @@ export function createGenerationRuntime({ log = () => {} } = {}) {
     }
     if (data && typeof data === 'object') {
       if (data.type === 'message_delta' && typeof data.delta?.title === 'string') {
-        const title = data.delta.title.trim()
+        const title = normalizeTitle(data.delta.title)
         if (title && !runtime.title) {
           runtime.title = title
+          void persistSessionTitle(runtime, title)
         }
       }
       if (
@@ -326,14 +353,33 @@ export function createGenerationRuntime({ log = () => {} } = {}) {
     const errorMessage =
       status === 'completed' || status === 'cancelled'
         ? null
-        : result.error?.message ?? runtime.error ?? 'Generation failed.'
+        : (result.error?.message ?? runtime.error ?? 'Generation failed.')
     const errorStatus =
-      status === 'error' && typeof result.error?.status === 'number' ? result.error.status : undefined
+      status === 'error' && typeof result.error?.status === 'number'
+        ? result.error.status
+        : undefined
     const errorCode =
       status === 'error'
-        ? result.error?.code ?? (runtime.cancelRequested ? 'generation_cancelled' : 'generation_failed')
+        ? (result.error?.code ??
+          (runtime.cancelRequested ? 'generation_cancelled' : 'generation_failed'))
         : null
-    const replyStatus = status === 'completed' ? 'done' : status === 'cancelled' ? 'stopped' : 'error'
+    const replyStatus =
+      status === 'completed' ? 'done' : status === 'cancelled' ? 'stopped' : 'error'
+    if (!runtime.title && runtime.titleEnabled) {
+      let session = null
+      if (runtime.sessionId) {
+        try {
+          session = (await getSession(runtime.userId, runtime.sessionId))?.data ?? null
+        } catch (error) {
+          log({ err: error, generationId: runtime.id }, 'Unable to load session for title fallback')
+        }
+      }
+      const fallback = fallbackTitleForSession(session) ?? runtime.titleFallback
+      runtime.title = normalizeTitle(fallback) || null
+    }
+    if (runtime.title) {
+      await persistSessionTitle(runtime, runtime.title)
+    }
     const assistant = runtime.assistant
     const finalAssistant = assistant
       ? settleReply(
@@ -383,7 +429,7 @@ export function createGenerationRuntime({ log = () => {} } = {}) {
     return jobView(job ?? eventView(runtime))
   }
 
-  const insertRuntime = (job) => {
+  const insertRuntime = (job, { titleEnabled = false, titleFallback = null } = {}) => {
     const runtime = {
       id: job.id,
       userId: job.userId,
@@ -392,6 +438,8 @@ export function createGenerationRuntime({ log = () => {} } = {}) {
       model: job.model,
       status: 'queued',
       title: job.title,
+      titleEnabled,
+      titleFallback: normalizeTitle(titleFallback) || null,
       assistant: job.assistant,
       error: job.error,
       errorCode: job.errorCode,
@@ -447,10 +495,22 @@ export function createGenerationRuntime({ log = () => {} } = {}) {
     return jobs.length
   }
 
-  const createJob = async ({ id, userId, sessionId = null, assistant, model }) => {
+  const createJob = async ({
+    id,
+    userId,
+    sessionId = null,
+    assistant,
+    model,
+    titleEnabled = false,
+    titleFallback = null,
+  }) => {
     const generationId = typeof id === 'string' && id ? id : randomUUID()
     if (!assistant || typeof assistant !== 'object' || typeof assistant.id !== 'string') {
-      throw new GenerationError('A starting assistant message is required.', 'invalid_generation', 400)
+      throw new GenerationError(
+        'A starting assistant message is required.',
+        'invalid_generation',
+        400
+      )
     }
     const initialAssistant = {
       ...assistant,
@@ -490,7 +550,32 @@ export function createGenerationRuntime({ log = () => {} } = {}) {
     if (!job) {
       throw new GenerationError('Unable to load generation.', 'generation_create_failed', 500)
     }
-    return { job: jobView(job), created: true, runtime: insertRuntime(job) }
+    return {
+      job: jobView(job),
+      created: true,
+      runtime: insertRuntime(job, { titleEnabled, titleFallback }),
+    }
+  }
+
+  /** 修复历史会话：优先使用已生成的标题，没有则从首条用户消息/附件名兜底。 */
+  const backfillSessionTitles = async () => {
+    const sessions = await listUntitledSessions()
+    let repaired = 0
+    for (const session of sessions) {
+      if (!session.userId || !session.sessionId) {
+        continue
+      }
+      try {
+        const generated = await latestGenerationJobTitle(session.userId, session.sessionId)
+        const title = normalizeTitle(generated) || fallbackTitleForSession(session.data)
+        if (title && (await updateSessionTitleIfEmpty(session.userId, session.sessionId, title))) {
+          repaired += 1
+        }
+      } catch (error) {
+        log({ err: error, sessionId: session.sessionId }, 'Unable to backfill session title')
+      }
+    }
+    return repaired
   }
 
   const startJob = (id, executor) => {
@@ -620,7 +705,10 @@ export function createGenerationRuntime({ log = () => {} } = {}) {
 
   const cancelJobsFor = async (userId, sessionId) => {
     for (const runtime of active.values()) {
-      if (runtime.userId === userId && (sessionId === undefined || runtime.sessionId === sessionId)) {
+      if (
+        runtime.userId === userId &&
+        (sessionId === undefined || runtime.sessionId === sessionId)
+      ) {
         runtime.cancelRequested = true
         runtime.controller.abort(new Error('Generation cancelled with its session.'))
       }
@@ -656,6 +744,7 @@ export function createGenerationRuntime({ log = () => {} } = {}) {
 
   return {
     recoverInterruptedJobs,
+    backfillSessionTitles,
     createJob,
     startJob,
     cancelJob,

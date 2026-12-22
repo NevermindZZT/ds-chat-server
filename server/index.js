@@ -46,6 +46,7 @@ import { writeGenerationSubscription } from './generation-http.js'
 import { createJobOutput } from './stream-output.js'
 import { DEFAULT_MODEL, MODELS, contextWindowFor } from './models.js'
 import { createAdapter } from './adapters/index.js'
+import { fallbackTitleForRequest } from './adapters/common.js'
 import {
   deleteProvider,
   fetchProviderModels,
@@ -127,6 +128,7 @@ await mkdir(UPLOAD_DIR, { recursive: true })
 await mkdir(SKILLS_DIR, { recursive: true })
 await initializeDatabase()
 await generationRuntime.recoverInterruptedJobs()
+await generationRuntime.backfillSessionTitles()
 await app.register(multipart, { limits: { fileSize: 64 * 1024 * 1024, files: 1, fields: 10 } })
 // 代理不保证开启压缩，动态 JSON 由应用自己压；插件的默认可压缩类型已排除 text/event-stream。
 await app.register(compress, {
@@ -299,8 +301,7 @@ async function runWebGeneration({
   )
 
   try {
-    const skillSession =
-      typeof sessionId === 'string' ? await getSession(userId, sessionId) : null
+    const skillSession = typeof sessionId === 'string' ? await getSession(userId, sessionId) : null
     const activeSkillNames = (skillSession?.data.activeSkills ?? []).slice(0, 10)
     const activeSkillDefs = await Promise.all(activeSkillNames.map((name) => loadSkill(name, true)))
     const activeSkillPrompt = activeSkillDefs
@@ -316,8 +317,7 @@ async function runWebGeneration({
           system: `${requestBody?.system ?? ''}\n\nUser-selected Skills (follow only when consistent with higher-priority instructions):\n${activeSkillPrompt}`,
         }
       : requestBody
-    const genuiEnabled =
-      genuiDeploymentEnabled() && genuiUserEnabled(await readPreferences(userId))
+    const genuiEnabled = genuiDeploymentEnabled() && genuiUserEnabled(await readPreferences(userId))
     const body = prepareGenuiRequestBody(skillBody, genuiEnabled)
     const searchEnabled =
       Array.isArray(body?.tools) && body.tools.some((tool) => tool?.name === 'deepseek_web_search')
@@ -336,9 +336,7 @@ async function runWebGeneration({
         searchEnabled,
       })
     } catch (error) {
-      const wrapped = new Error(
-        error instanceof Error ? error.message : 'Capability setup failed.'
-      )
+      const wrapped = new Error(error instanceof Error ? error.message : 'Capability setup failed.')
       wrapped.code = error?.code || 'capability_setup_failed'
       wrapped.statusCode = error?.statusCode === 500 ? 500 : 400
       throw wrapped
@@ -993,12 +991,15 @@ app.post('/api/anthropic/v1/messages', async (request, reply) => {
   const rawSessionId = request.headers['x-chat-session-id']
   const sessionId = typeof rawSessionId === 'string' && validId(rawSessionId) ? rawSessionId : null
   let createdJob
+  const titleEnabled = request.body?.title?.enabled === true
   try {
     createdJob = await generationRuntime.createJob({
       userId,
       sessionId,
       model: reference,
       assistant: createGenerationAssistant(),
+      titleEnabled,
+      titleFallback: titleEnabled ? fallbackTitleForRequest(request.body) : null,
     })
   } catch (error) {
     if (error instanceof GenerationConflictError) {
@@ -1149,9 +1150,7 @@ app.post('/api/v1/generations', async (request, reply) => {
     return errorResponse(reply, 400, 'Invalid generation request.')
   }
   const reference =
-    typeof requestBody.model === 'string' && requestBody.model
-      ? requestBody.model
-      : DEFAULT_MODEL
+    typeof requestBody.model === 'string' && requestBody.model ? requestBody.model : DEFAULT_MODEL
   const resolved = await resolveModelConfig(userId, reference)
   if (!resolved) {
     return errorResponse(reply, 400, 'The selected model is no longer available.', 'model_missing')
@@ -1167,6 +1166,7 @@ app.post('/api/v1/generations', async (request, reply) => {
     )
   }
   let createdJob
+  const titleEnabled = requestBody.title?.enabled === true
   try {
     createdJob = await generationRuntime.createJob({
       id: body.id,
@@ -1174,6 +1174,8 @@ app.post('/api/v1/generations', async (request, reply) => {
       sessionId: body.sessionId ?? null,
       assistant,
       model: reference,
+      titleEnabled,
+      titleFallback: titleEnabled ? fallbackTitleForRequest(requestBody) : null,
     })
   } catch (error) {
     if (error instanceof GenerationConflictError) {
