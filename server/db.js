@@ -154,6 +154,7 @@ export async function initializeDatabase() {
       cache_creation_input_tokens INTEGER,
       cache_read_input_tokens INTEGER,
       context_window INTEGER,
+      context_tokens INTEGER,
       tool_time_ms INTEGER,
       model_rounds INTEGER,
       system_tokens INTEGER,
@@ -228,6 +229,7 @@ export async function initializeDatabase() {
     ['system_tokens', 'INTEGER'],
     ['tools_tokens', 'INTEGER'],
     ['message_tokens', 'INTEGER'],
+    ['context_tokens', 'INTEGER'],
   ]) {
     if (!generationColumns.has(name)) {
       mainDatabase.exec(`ALTER TABLE generations ADD COLUMN ${name} ${type}`)

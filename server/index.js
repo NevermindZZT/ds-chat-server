@@ -66,6 +66,7 @@ import {
 import { readPreferences, updatePreferences } from './preferences.js'
 import { genuiDeploymentEnabled, genuiUserEnabled, prepareGenuiRequestBody } from './genui.js'
 import { TOOL_ROUNDS_MAX, TOOL_ROUNDS_MIN, readToolRounds, saveToolRounds } from './tooling.js'
+import { getSessionMetrics } from './session-metrics.js'
 import { REQUEST_RETRY_MAX, REQUEST_RETRY_MIN } from './upstream-retry.js'
 import { readRequestRetries, saveRequestRetries } from './retry-settings.js'
 import {
@@ -247,7 +248,8 @@ async function saveGenerationMetrics(metric) {
   await pool.query(
     `UPDATE generations SET first_content_ms=$2,duration_ms=$3,generation_time_ms=$4,input_tokens=$5,output_tokens=$6,
       cache_creation_input_tokens=$7,cache_read_input_tokens=$8,context_window=$9,status=$10,
-      tool_time_ms=$11,model_rounds=$12,system_tokens=$13,tools_tokens=$14,message_tokens=$15 WHERE id=$1`,
+      tool_time_ms=$11,model_rounds=$12,system_tokens=$13,tools_tokens=$14,message_tokens=$15,
+      context_tokens=$16 WHERE id=$1`,
     [
       metric.id,
       metric.firstContentMs,
@@ -264,6 +266,7 @@ async function saveGenerationMetrics(metric) {
       metric.systemTokens,
       metric.toolsTokens,
       metric.messageTokens,
+      metric.contextTokens,
     ]
   )
 }
@@ -305,6 +308,7 @@ async function runWebGeneration({
     cacheCreationInputTokens: null,
     cacheReadInputTokens: null,
     contextWindow: resolved.model.contextWindow,
+    contextTokens: null,
     toolTimeMs: 0,
     modelRounds: 0,
     systemTokens: estimateTokens(requestBody?.system ?? ''),
@@ -418,12 +422,17 @@ async function runWebGeneration({
           roundFirstContentAt = null
         }
         if (event.type === 'message_delta' && event.usage) {
-          metric.inputTokens = (metric.inputTokens ?? 0) + event.usage.input_tokens
-          metric.outputTokens = (metric.outputTokens ?? 0) + event.usage.output_tokens
+          // 累计全部模型轮次用于会话总消耗；上下文已用只认最后一次请求的输入。
+          metric.contextTokens =
+            (event.usage.input_tokens ?? 0) +
+            (event.usage.cache_creation_input_tokens ?? 0) +
+            (event.usage.cache_read_input_tokens ?? 0)
+          metric.inputTokens = (metric.inputTokens ?? 0) + (event.usage.input_tokens ?? 0)
+          metric.outputTokens = (metric.outputTokens ?? 0) + (event.usage.output_tokens ?? 0)
           metric.cacheCreationInputTokens =
-            (metric.cacheCreationInputTokens ?? 0) + event.usage.cache_creation_input_tokens
+            (metric.cacheCreationInputTokens ?? 0) + (event.usage.cache_creation_input_tokens ?? 0)
           metric.cacheReadInputTokens =
-            (metric.cacheReadInputTokens ?? 0) + event.usage.cache_read_input_tokens
+            (metric.cacheReadInputTokens ?? 0) + (event.usage.cache_read_input_tokens ?? 0)
         }
       },
     })
@@ -1523,71 +1532,8 @@ app.get('/api/v1/attachments/:attachmentId', async (request, reply) => {
   return reply.send(createReadStream(target))
 })
 
-async function getSessionMetrics(userId, sessionId) {
-  const { rows } = await pool.query(
-    `SELECT count(*)::int AS generations,
-      coalesce(sum(coalesce(model_rounds,1)),0)::int AS steps,
-      coalesce(sum(coalesce(input_tokens,0)),0)::int AS input_tokens,
-      coalesce(sum(coalesce(output_tokens,0)),0)::int AS output_tokens,
-      coalesce(sum(coalesce(cache_read_input_tokens,0)),0)::int AS cache_read_input_tokens,
-      coalesce(sum(coalesce(cache_creation_input_tokens,0)),0)::int AS cache_creation_input_tokens,
-      coalesce(sum(coalesce(input_tokens,0)+coalesce(cache_read_input_tokens,0)+coalesce(cache_creation_input_tokens,0)),0)::int AS prompt_tokens,
-      coalesce(sum(coalesce(duration_ms,0)),0)::int AS duration_ms,
-      coalesce(sum(coalesce(tool_time_ms,0)),0)::int AS tool_time_ms,
-      coalesce(sum(coalesce(generation_time_ms,0)),0)::int AS generation_time_ms,
-      avg(first_content_ms)::float AS avg_first_token_ms,
-      (SELECT coalesce(input_tokens,0)+coalesce(cache_read_input_tokens,0)+coalesce(cache_creation_input_tokens,0)
-       FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1)::int AS current_prompt_tokens,
-      (SELECT context_window FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1) AS context_window,
-      (SELECT system_tokens FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1) AS system_tokens,
-      (SELECT tools_tokens FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1) AS tools_tokens,
-      (SELECT message_tokens FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed' ORDER BY started_at DESC LIMIT 1) AS message_tokens
-     FROM generations WHERE user_id=$1 AND session_id=$2 AND status='completed'`,
-    [userId, sessionId]
-  )
-  const row = rows[0] ?? {}
-  const generations = Number(row.generations ?? 0)
-  const promptTokens = Number(row.prompt_tokens ?? 0)
-  const outputTokens = Number(row.output_tokens ?? 0)
-  const cacheReadTokens = Number(row.cache_read_input_tokens ?? 0)
-  const generationTimeMs = Number(row.generation_time_ms ?? 0)
-  const durationMs = Number(row.duration_ms ?? 0)
-  const toolTimeMs = Number(row.tool_time_ms ?? 0)
-  const context =
-    row.current_prompt_tokens == null
-      ? null
-      : {
-          used: Number(row.current_prompt_tokens),
-          window: row.context_window == null ? null : Number(row.context_window),
-          system: row.system_tokens == null ? null : Number(row.system_tokens),
-          tools: row.tools_tokens == null ? null : Number(row.tools_tokens),
-          messages: row.message_tokens == null ? null : Number(row.message_tokens),
-        }
-  return {
-    generations,
-    steps: Number(row.steps ?? generations),
-    input_tokens: Number(row.input_tokens ?? 0),
-    prompt_tokens: promptTokens,
-    output_tokens: outputTokens,
-    total_tokens: promptTokens + outputTokens,
-    cache_read_input_tokens: cacheReadTokens,
-    cache_creation_input_tokens: Number(row.cache_creation_input_tokens ?? 0),
-    cache_hit_rate_pct: promptTokens > 0 ? (cacheReadTokens * 100) / promptTokens : null,
-    avg_first_token_ms: row.avg_first_token_ms == null ? null : Number(row.avg_first_token_ms),
-    tps: generationTimeMs > 0 ? (outputTokens * 1000) / generationTimeMs : null,
-    llm_time_ms: Math.max(0, durationMs - toolTimeMs),
-    tool_time_ms: toolTimeMs,
-    context,
-    // 兼容早期调用方：仍返回最近一次请求的上下文与平均速度字段。
-    current_prompt_tokens:
-      row.current_prompt_tokens == null ? null : Number(row.current_prompt_tokens),
-    context_window: row.context_window == null ? null : Number(row.context_window),
-    avg_tps: generationTimeMs > 0 ? (outputTokens * 1000) / generationTimeMs : null,
-  }
-}
-
 app.get('/api/v1/metrics/sessions/:sessionId', async (request) =>
-  getSessionMetrics(request.chatUser.id, request.params.sessionId)
+  getSessionMetrics(pool, request.chatUser.id, request.params.sessionId)
 )
 
 app.post('/api/v1/dsh/pair-codes', async (request) => issuePairCode(request.chatUser.id))
@@ -2211,7 +2157,7 @@ app.delete('/api/v1/mcp/servers/:id', async (request, reply) => {
 })
 
 app.get('/api/v1/metrics/sessions/:sessionId/summary', async (request) =>
-  getSessionMetrics(request.chatUser.id, request.params.sessionId)
+  getSessionMetrics(pool, request.chatUser.id, request.params.sessionId)
 )
 
 app.post('/api/v1/tools/asr', async (request, reply) => {

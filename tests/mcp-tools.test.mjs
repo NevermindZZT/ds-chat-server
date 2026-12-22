@@ -17,8 +17,7 @@ after(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const frame = (event, data) =>
-  'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'
+const frame = (event, data) => 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'
 
 const usage = {
   input_tokens: 1,
@@ -167,9 +166,7 @@ test('known builtin tools publish a running state before execution and update in
   )
   assert.equal(delta?.data.delta.status, 'done')
   assert.ok(
-    events.some(
-      (entry) => entry.data?.type === 'content_block_stop' && entry.data.index === index
-    )
+    events.some((entry) => entry.data?.type === 'content_block_stop' && entry.data.index === index)
   )
   assert.equal(requests.length, 2)
   const resultMessage = requests[1].messages.find(
@@ -229,4 +226,117 @@ test('a model call to dsh-ui is reported as an unknown tool instead of an MCP fa
   const toolResult = resultMessage.content.find((block) => block.type === 'tool_result')
   assert.equal(toolResult.is_error, true)
   assert.match(toolResult.content[0].text, /code-fence label, not a tool/)
+})
+
+test('each tool round exposes its own usage while the browser receives the cumulative total', async () => {
+  const events = []
+  const observed = []
+  const roundUsages = [
+    {
+      input_tokens: 100,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 20,
+      output_tokens: 10,
+    },
+    {
+      input_tokens: 150,
+      cache_creation_input_tokens: 5,
+      cache_read_input_tokens: 30,
+      output_tokens: 20,
+    },
+  ]
+  const round = (usage, toolCall) => {
+    const frames = [
+      frame('message_start', {
+        type: 'message_start',
+        message: { id: 'msg', model: 'test', usage },
+      }),
+    ]
+    if (toolCall) {
+      frames.push(
+        frame('content_block_start', {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'tool_use', id: 'call-1', name: 'echo_tool', input: {} },
+        }),
+        frame('content_block_delta', {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'input_json_delta', partial_json: '{}' },
+        }),
+        frame('content_block_stop', { type: 'content_block_stop', index: 0 })
+      )
+    } else {
+      frames.push(
+        frame('content_block_start', {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'text', text: '' },
+        }),
+        frame('content_block_delta', {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'text_delta', text: 'done' },
+        }),
+        frame('content_block_stop', { type: 'content_block_stop', index: 0 })
+      )
+    }
+    frames.push(
+      frame('message_delta', {
+        type: 'message_delta',
+        delta: { stop_reason: toolCall ? 'tool_use' : 'end_turn' },
+        usage,
+      }),
+      frame('message_stop', { type: 'message_stop' })
+    )
+    return frames.join('')
+  }
+  const openStream = async () => {
+    const index = observed.filter((entry) => entry.type === 'message_delta').length
+    const sse = index < 2 ? round(roundUsages[index], index === 0) : finalTextRound('done')
+    return {
+      response: new Response(sse, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+    }
+  }
+  const result = await streamDeepSeekWithMcp({
+    apiKey: 'test',
+    body: { messages: [] },
+    userId: '11111111-1111-4111-8111-111111111111',
+    output: createOutput(events),
+    openStream,
+    builtinTools: [
+      {
+        name: 'echo_tool',
+        description: 'echo test tool',
+        input_schema: { type: 'object', properties: {} },
+      },
+    ],
+    builtinRunner: async () => ({ text: 'ok' }),
+    maxToolRounds: 3,
+    onEvent(event) {
+      observed.push(event)
+    },
+  })
+  assert.equal(result.status, 'completed')
+  const observedUsages = observed
+    .filter((event) => event.type === 'message_delta' && event.usage)
+    .map((event) => event.usage)
+  assert.deepEqual(observedUsages.slice(0, 2), roundUsages)
+  const delivered = events
+    .filter(
+      (entry) =>
+        entry.data?.type === 'message_delta' &&
+        entry.data.delta?.stop_reason !== 'tool_use' &&
+        entry.data.usage
+    )
+    .at(-1)
+  assert.deepEqual(delivered?.data.usage, {
+    input_tokens: 250,
+    cache_creation_input_tokens: 5,
+    cache_read_input_tokens: 50,
+    output_tokens: 30,
+  })
 })

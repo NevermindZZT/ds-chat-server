@@ -71,19 +71,19 @@
   min-width: 2px;
   height: 100%;
   border-radius: 1px;
-  background: var(--dsw-alias-label-tertiary);
+  background: var(--metric-tint, var(--dsw-alias-label-tertiary));
 }
 
 .system {
-  background: var(--dsw-static-neutral-bluish-400);
+  --metric-tint: var(--dsw-static-neutral-bluish-400);
 }
 
 .tools {
-  background: var(--dsw-static-amber-500);
+  --metric-tint: var(--dsw-static-amber-500);
 }
 
 .messages {
-  background: var(--dsw-static-blue-500);
+  --metric-tint: var(--dsw-static-blue-500);
 }
 
 .rows {
@@ -118,7 +118,7 @@
   height: 8px;
   margin-right: 6px;
   border-radius: 2px;
-  background: var(--dsw-alias-label-tertiary);
+  background: var(--metric-tint, var(--dsw-alias-label-tertiary));
 }
 
 @media not all and (min-width: 768px) {
