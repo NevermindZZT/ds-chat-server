@@ -59,6 +59,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   const refused = message.stopReason === 'refusal'
   const answer = refused ? null : view.answer
   const genuiEnabled = useSettings((state) => state.genui && state.genuiAvailable)
+  // 纯 GenUI 回答剥离围栏后没有可复制文本，但仍然是完整回答，不能当作“已停止”。
+  const hasResponse = Boolean(answer) || notice?.presentation === 'response'
   const answerText =
     answer && genuiEnabled ? stripGenuiFences(answer.text) : (answer?.text ?? null)
   const responseText = [answerText, notice?.presentation === 'response' ? notice.text : null]
@@ -94,7 +96,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           message={message}
           view={view}
           streaming={streaming}
-          hasResponse={!!responseText}
+          hasResponse={hasResponse}
         />
       )}
       {answer ? (
