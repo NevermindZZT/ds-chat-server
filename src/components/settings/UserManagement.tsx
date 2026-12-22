@@ -4,6 +4,7 @@ import { Modal } from '../base/Modal.js'
 import { showToast } from '../base/toastState.js'
 import { useTranslate } from '../../i18n/index.js'
 import accountStyles from './AccountSetting.module.css'
+import { SettingsGroup } from './SettingsGroup.js'
 import styles from './UserManagement.module.css'
 
 type Account = {
@@ -203,77 +204,78 @@ export const UserManagement = () => {
   }
 
   return (
-    <section className={styles.root}>
-      <div className={styles.heading}>
-        <h3>{t('userManagement')}</h3>
-        <p>{t('userManagementDescription')}</p>
-      </div>
-      <div className={styles.toolbar}>
-        <Button variant="outlined" size="m" onClick={openCreate}>
-          {t('addUser')}
-        </Button>
-      </div>
-      {error ? (
-        <p className={accountStyles.error} role="alert">
-          {error}
-        </p>
-      ) : null}
-      <div className={styles.list}>
-        {users === null ? (
-          <p className={styles.empty}>{t('userListLoading')}</p>
-        ) : users.length === 0 ? (
-          <p className={styles.empty}>{t('userListEmpty')}</p>
-        ) : (
-          users.map((user) => (
-            <div key={user.id} className={styles.row}>
-              <div className={styles.main}>
-                <div className={styles.nameRow}>
-                  <span className={styles.name}>{user.username}</span>
-                  <span className={styles.badge}>
-                    {t(user.role === 'admin' ? 'userRoleAdmin' : 'userRoleUser')}
-                  </span>
-                  {user.disabled ? (
-                    <span className={styles.badgeDisabled}>{t('userDisabledBadge')}</span>
-                  ) : null}
+    <>
+      <SettingsGroup title={t('userManagement')}>
+        <div className={styles.body}>
+          <div className={styles.toolbar}>
+            <p className={styles.description}>{t('userManagementDescription')}</p>
+            <Button variant="outlined" size="m" onClick={openCreate}>
+              {t('addUser')}
+            </Button>
+          </div>
+          {error ? (
+            <p className={`${accountStyles.error} ${styles.error}`} role="alert">
+              {error}
+            </p>
+          ) : null}
+          <div className={styles.list}>
+            {users === null ? (
+              <p className={styles.empty}>{t('userListLoading')}</p>
+            ) : users.length === 0 ? (
+              <p className={styles.empty}>{t('userListEmpty')}</p>
+            ) : (
+              users.map((user) => (
+                <div key={user.id} className={styles.row}>
+                  <div className={styles.main}>
+                    <div className={styles.nameRow}>
+                      <span className={styles.name}>{user.username}</span>
+                      <span className={styles.badge}>
+                        {t(user.role === 'admin' ? 'userRoleAdmin' : 'userRoleUser')}
+                      </span>
+                      {user.disabled ? (
+                        <span className={styles.badgeDisabled}>{t('userDisabledBadge')}</span>
+                      ) : null}
+                    </div>
+                    <div className={styles.meta}>
+                      {t('userSessions', { count: user.sessionCount })} ·{' '}
+                      {t('userCreatedAt', {
+                        date: new Date(user.createdAt).toLocaleDateString(),
+                      })}
+                    </div>
+                  </div>
+                  {user.role === 'admin' ? null : (
+                    <div className={styles.actions}>
+                      <Button variant="outlined" size="s" onClick={() => openReset(user)}>
+                        {t('resetUserPassword')}
+                      </Button>
+                      <Button
+                        variant="outlined"
+                        size="s"
+                        onClick={() => {
+                          setDialogError('')
+                          setDialog({ kind: 'toggle', user })
+                        }}
+                      >
+                        {t(user.disabled ? 'enableUser' : 'disableUser')}
+                      </Button>
+                      <Button
+                        variant="dangerOutlined"
+                        size="s"
+                        onClick={() => {
+                          setDialogError('')
+                          setDialog({ kind: 'delete', user })
+                        }}
+                      >
+                        {t('deleteUser')}
+                      </Button>
+                    </div>
+                  )}
                 </div>
-                <div className={styles.meta}>
-                  {t('userSessions', { count: user.sessionCount })} ·{' '}
-                  {t('userCreatedAt', {
-                    date: new Date(user.createdAt).toLocaleDateString(),
-                  })}
-                </div>
-              </div>
-              {user.role === 'admin' ? null : (
-                <div className={styles.actions}>
-                  <Button variant="outlined" size="s" onClick={() => openReset(user)}>
-                    {t('resetUserPassword')}
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    size="s"
-                    onClick={() => {
-                      setDialogError('')
-                      setDialog({ kind: 'toggle', user })
-                    }}
-                  >
-                    {t(user.disabled ? 'enableUser' : 'disableUser')}
-                  </Button>
-                  <Button
-                    variant="dangerOutlined"
-                    size="s"
-                    onClick={() => {
-                      setDialogError('')
-                      setDialog({ kind: 'delete', user })
-                    }}
-                  >
-                    {t('deleteUser')}
-                  </Button>
-                </div>
-              )}
-            </div>
-          ))
-        )}
-      </div>
+              ))
+            )}
+          </div>
+        </div>
+      </SettingsGroup>
 
       {dialog?.kind === 'create' ? (
         <Modal
@@ -432,6 +434,6 @@ export const UserManagement = () => {
           ) : null}
         </Modal>
       ) : null}
-    </section>
+    </>
   )
 }

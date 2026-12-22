@@ -1,23 +1,9 @@
-.root {
-  display: grid;
-  gap: 0;
-  color: var(--dsw-alias-label-primary);
-}
-
 .heading {
   display: grid;
   gap: 4px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
 }
 
-.heading h3 {
-  margin: 0;
-  font-size: 14px;
-  line-height: 22px;
-}
-
-.heading p {
+.description {
   margin: 0;
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
@@ -27,7 +13,7 @@
 .form {
   display: grid;
   gap: 14px;
-  padding: 16px 0 8px;
+  padding: 14px 0 16px;
 }
 
 .field {
@@ -73,18 +59,11 @@
   justify-content: space-between;
   gap: 16px;
   padding: 14px 0;
-  border-top: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
 }
 
 .sessionText {
-  display: grid;
-  gap: 2px;
+  flex: 1;
   min-width: 0;
-}
-
-.sessionTitle {
-  font-size: 14px;
-  line-height: 22px;
 }
 
 .sessionDescription {

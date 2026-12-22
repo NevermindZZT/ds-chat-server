@@ -4,7 +4,9 @@ import { Modal } from '../base/Modal.js'
 import { showToast } from '../base/toastState.js'
 import { useTranslate } from '../../i18n/index.js'
 import { signOut } from '../../services/auth.js'
+import { SettingsGroup } from './SettingsGroup.js'
 import { UserManagement } from './UserManagement.js'
+import settingStyles from './Settings.module.css'
 import styles from './AccountSetting.module.css'
 
 type MeResponse = {
@@ -101,76 +103,79 @@ export const AccountSetting = () => {
   }
 
   return (
-    <section className={styles.root}>
+    <section className={settingStyles.section}>
       <div className={styles.heading}>
-        <h3>{t('account')}</h3>
-        <p>{t('accountDescription')}</p>
+        <h2 className={settingStyles.sectionTitle}>{t('account')}</h2>
+        <p className={styles.description}>{t('accountDescription')}</p>
       </div>
-      <form className={styles.form} onSubmit={submit}>
-        <label className={styles.field}>
-          {t('username')}
-          <input
-            autoComplete="username"
-            disabled={role === 'admin'}
-            maxLength={64}
-            minLength={3}
-            required
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-          />
-          <span className={styles.hint}>
-            {t(role === 'admin' ? 'adminUsernameFixed' : 'usernameHint')}
-          </span>
-        </label>
-        <label className={styles.field}>
-          {t('currentPassword')}
-          <input
-            autoComplete="current-password"
-            required
-            type="password"
-            value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)}
-          />
-        </label>
-        <label className={styles.field}>
-          {t('newPasswordOptional')}
-          <input
-            autoComplete="new-password"
-            minLength={8}
-            type="password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-          />
-          <span className={styles.hint}>{t('passwordHint')}</span>
-        </label>
-        {error ? (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        ) : null}
-        <div>
-          <Button disabled={busy} type="submit">
-            {busy ? t('working') : t('accountSave')}
+      <SettingsGroup title={t('accountCredentials')}>
+        <form className={styles.form} onSubmit={submit}>
+          <label className={styles.field}>
+            {t('username')}
+            <input
+              autoComplete="username"
+              disabled={role === 'admin'}
+              maxLength={64}
+              minLength={3}
+              required
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+            />
+            <span className={styles.hint}>
+              {t(role === 'admin' ? 'adminUsernameFixed' : 'usernameHint')}
+            </span>
+          </label>
+          <label className={styles.field}>
+            {t('currentPassword')}
+            <input
+              autoComplete="current-password"
+              required
+              type="password"
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+            />
+          </label>
+          <label className={styles.field}>
+            {t('newPasswordOptional')}
+            <input
+              autoComplete="new-password"
+              minLength={8}
+              type="password"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+            />
+            <span className={styles.hint}>{t('passwordHint')}</span>
+          </label>
+          {error ? (
+            <p className={styles.error} role="alert">
+              {error}
+            </p>
+          ) : null}
+          <div>
+            <Button disabled={busy} type="submit">
+              {busy ? t('working') : t('accountSave')}
+            </Button>
+          </div>
+        </form>
+      </SettingsGroup>
+      <SettingsGroup title={t('sessionStatus')}>
+        <div className={styles.session}>
+          <div className={styles.sessionText}>
+            <p className={styles.sessionDescription}>{t('signOutDescription')}</p>
+          </div>
+          <Button
+            variant="outlined"
+            size="m"
+            disabled={busy}
+            onClick={() => {
+              setSignOutError('')
+              setSignOutOpen(true)
+            }}
+          >
+            {t('signOut')}
           </Button>
         </div>
-      </form>
-      <div className={styles.session}>
-        <div className={styles.sessionText}>
-          <div className={styles.sessionTitle}>{t('sessionStatus')}</div>
-          <p className={styles.sessionDescription}>{t('signOutDescription')}</p>
-        </div>
-        <Button
-          variant="outlined"
-          size="m"
-          disabled={busy}
-          onClick={() => {
-            setSignOutError('')
-            setSignOutOpen(true)
-          }}
-        >
-          {t('signOut')}
-        </Button>
-      </div>
+      </SettingsGroup>
       {role === 'admin' ? <UserManagement /> : null}
       {signOutOpen ? (
         <Modal

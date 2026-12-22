@@ -101,9 +101,11 @@ export const ToolLimitSetting = () => {
         display={String(rounds)}
         onChange={update}
       />
-      <div className={`${settingStyles.cell} ${styles.status}`} role="status" aria-live="polite">
-        {status}
-      </div>
+      {status ? (
+        <div className={`${settingStyles.cell} ${styles.status}`} role="status" aria-live="polite">
+          {status}
+        </div>
+      ) : null}
     </div>
   )
 }

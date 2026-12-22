@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useRef, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { appVersion } from '../../app/version.js'
 import {
   IconDarkOutline16,
@@ -58,6 +58,7 @@ import { ExtensionsSetting } from './ExtensionsSetting.js'
 import { GenuiSetting } from './GenuiSetting.js'
 import { ProvidersSetting } from './ProvidersSetting.js'
 import { SearchSetting } from './SearchSetting.js'
+import { SettingsGroup } from './SettingsGroup.js'
 import { closeSettings, useSettingsDialog, type SettingsSection } from './settingsDialogState.js'
 import styles from './Settings.module.css'
 
@@ -96,6 +97,7 @@ const SettingsContent = ({
 }) => {
   const t = useTranslate()
   const isMobile = useIsMobile()
+  const headingId = useId()
   // 打开时按调用方指定的分组选中，之后在弹窗内切换
   const [section, setSection] = useState(() => useSettingsDialog.getState().section)
   // 切换分组不丢失正在输入的 API Key
@@ -135,18 +137,29 @@ const SettingsContent = ({
         </div>
         <div role="tabpanel" className={styles.content}>
           {section === 'general' ? (
-            <>
-              <ThemeSetting />
-              <LocaleSetting />
-              <ContentWidthSetting />
-              <ModelSetting />
-              <TtsVoiceSetting />
-              <LocationSetting />
-              <ContextCompactionSetting />
-              <ToolLimitSetting />
-              <RequestRetrySetting />
-              <GenuiSetting />
-            </>
+            <section className={styles.section} aria-labelledby={headingId}>
+              <h2 id={headingId} className={styles.sectionTitle}>
+                {t('settingDialogAsideGeneralOptionLabel')}
+              </h2>
+              <SettingsGroup title={t('settingsGroupLanguageRegion')}>
+                <LocaleSetting />
+                <LocationSetting />
+              </SettingsGroup>
+              <SettingsGroup title={t('settingsGroupInterface')}>
+                <ThemeSetting />
+                <ContentWidthSetting />
+                <GenuiSetting />
+              </SettingsGroup>
+              <SettingsGroup title={t('settingsGroupConversation')}>
+                <ModelSetting />
+                <TtsVoiceSetting />
+              </SettingsGroup>
+              <SettingsGroup title={t('settingsGroupContextTools')}>
+                <ContextCompactionSetting />
+                <ToolLimitSetting />
+                <RequestRetrySetting />
+              </SettingsGroup>
+            </section>
           ) : section === 'account' ? (
             <AccountSetting />
           ) : section === 'providers' ? (
@@ -154,28 +167,37 @@ const SettingsContent = ({
           ) : section === 'mcp' || section === 'skills' || section === 'dsh' ? (
             <ExtensionsSetting section={section} />
           ) : (
-            <>
-              <ApiKeyField editor={apiKeyEditor} />
-              <SearchSetting />
-              <ImportHistory historyImport={historyImport} disabled={historyBusy} />
-              <ExportHistory disabled={historyBusy} />
-              <SettingCell
-                label={t('deleteAllSessions')}
-                status={null}
-                action={
-                  <Button
-                    variant="dangerOutlined"
-                    size="m"
-                    className={styles.cellButton}
-                    disabled={historyBusy}
-                    onClick={historyDelete.open}
-                  >
-                    {t('delete')}
-                  </Button>
-                }
-              />
+            <section className={styles.section} aria-labelledby={headingId}>
+              <h2 id={headingId} className={styles.sectionTitle}>
+                {t('settingDialogAsideDataOptionLabel')}
+              </h2>
+              <SettingsGroup title={t('settingsGroupServiceConnections')}>
+                <ApiKeyField editor={apiKeyEditor} />
+                <SearchSetting />
+              </SettingsGroup>
+              <SettingsGroup title={t('settingsGroupHistory')}>
+                <ImportHistory historyImport={historyImport} disabled={historyBusy} />
+                <ExportHistory disabled={historyBusy} />
+              </SettingsGroup>
+              <SettingsGroup title={t('settingsGroupDanger')}>
+                <SettingCell
+                  label={t('deleteAllSessions')}
+                  status={null}
+                  action={
+                    <Button
+                      variant="dangerOutlined"
+                      size="m"
+                      className={styles.cellButton}
+                      disabled={historyBusy}
+                      onClick={historyDelete.open}
+                    >
+                      {t('delete')}
+                    </Button>
+                  }
+                />
+              </SettingsGroup>
               {isMobile ? <ApiKeyConfirm editor={apiKeyEditor} /> : null}
-            </>
+            </section>
           )}
         </div>
       </Modal>
@@ -507,7 +529,7 @@ const ThemeSetting = () => {
   const label = t('avatarMenuSettingsDialogThemeItemLabel')
   return (
     <div className={styles.theme}>
-      {label}
+      <div className={styles.label}>{label}</div>
       <div role="radiogroup" aria-label={label} className={styles.themeOptions}>
         {themeOptions.map((option) => (
           <button

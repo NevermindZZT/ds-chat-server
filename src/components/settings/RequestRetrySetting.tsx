@@ -101,10 +101,11 @@ export const RequestRetrySetting = () => {
         display={String(retries)}
         onChange={update}
       />
-      <div className={`${settingStyles.cell} ${styles.status}`} role="status" aria-live="polite">
-        {status}
-      </div>
+      {status ? (
+        <div className={`${settingStyles.cell} ${styles.status}`} role="status" aria-live="polite">
+          {status}
+        </div>
+      ) : null}
     </div>
   )
 }
-
