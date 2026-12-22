@@ -1,4 +1,5 @@
 import { readSse } from './adapters/common.js'
+import { fetchWithRetry } from './upstream-retry.js'
 
 const API_ORIGIN = 'https://api.deepseek.com'
 const FILES_BETA = 'files-api-2025-04-14'
@@ -49,21 +50,35 @@ export async function deleteDeepSeekFile(apiKey, fileId, signal) {
   }
 }
 
-export async function streamDeepSeekMessage({ apiKey, body, signal, output, onEvent }) {
+export async function streamDeepSeekMessage({
+  apiKey,
+  body,
+  signal,
+  output,
+  onEvent,
+  retryCount,
+  onRetry,
+}) {
   const hasFiles = body.messages?.some(
     (message) =>
       Array.isArray(message.content) &&
       message.content.some((block) => block.type === 'image' || block.type === 'document')
   )
-  const upstream = await fetch(`${API_ORIGIN}/anthropic/v1/messages`, {
-    method: 'POST',
-    headers: deepseekHeaders(apiKey, {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-      ...(hasFiles ? { 'anthropic-beta': FILES_BETA } : {}),
-    }),
-    body: JSON.stringify({ ...body, stream: true }),
+  const upstream = await fetchWithRetry({
+    retries: retryCount,
     signal,
+    onRetry,
+    request: () =>
+      fetch(`${API_ORIGIN}/anthropic/v1/messages`, {
+        method: 'POST',
+        headers: deepseekHeaders(apiKey, {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          ...(hasFiles ? { 'anthropic-beta': FILES_BETA } : {}),
+        }),
+        body: JSON.stringify({ ...body, stream: true }),
+        signal,
+      }),
   })
   if (!upstream.ok || !upstream.body) {
     const errorText = await upstream.text().catch(() => '')

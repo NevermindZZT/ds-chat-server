@@ -1,4 +1,5 @@
 import { apiEndpoint, assertSafeBaseUrl } from '../providers.js'
+import { fetchWithRetry } from '../upstream-retry.js'
 import {
   combineSignal,
   errorFromText,
@@ -136,8 +137,9 @@ const textFromContent = (content) =>
     .trim()
 
 /** Anthropic Messages 兼容供应商：请求转换后直接转发 SSE，仅补充标题。 */
-export const createAnthropicAdapter = (provider, model) => {
+export const createAnthropicAdapter = (provider, model, retryOptions = {}) => {
   const endpoint = apiEndpoint(provider.baseUrl, provider.kind)
+  const { retryCount, onRetry } = retryOptions
   const headers = {
     'x-api-key': provider.apiKey,
     'anthropic-version': '2023-06-01',
@@ -195,12 +197,20 @@ export const createAnthropicAdapter = (provider, model) => {
       await assertSafeBaseUrl(provider.baseUrl, provider.allowPrivateNetwork)
       const payload = await buildPayload(body, provider, model)
       const titlePromise = maybeTitle(body, complete)
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-        signal: combineSignal(signal, 10 * 60_000),
-        redirect: 'error',
+      const response = await fetchWithRetry({
+        retries: retryCount,
+        signal,
+        onRetry,
+        request: async () => {
+          await assertSafeBaseUrl(provider.baseUrl, provider.allowPrivateNetwork)
+          return fetch(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload),
+            signal: combineSignal(signal, 10 * 60_000),
+            redirect: 'error',
+          })
+        },
       })
       if (!response.ok || !response.body) {
         return { error: errorFromText(await response.text().catch(() => ''), response.status) }

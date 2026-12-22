@@ -1,0 +1,13 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  color: var(--dsw-alias-label-primary);
+}
+
+.status {
+  min-height: 38px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+

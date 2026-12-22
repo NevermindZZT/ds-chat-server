@@ -66,6 +66,8 @@ import {
 import { readPreferences, updatePreferences } from './preferences.js'
 import { genuiDeploymentEnabled, genuiUserEnabled, prepareGenuiRequestBody } from './genui.js'
 import { TOOL_ROUNDS_MAX, TOOL_ROUNDS_MIN, readToolRounds, saveToolRounds } from './tooling.js'
+import { REQUEST_RETRY_MAX, REQUEST_RETRY_MIN } from './upstream-retry.js'
+import { readRequestRetries, saveRequestRetries } from './retry-settings.js'
 import {
   getSearchConfig,
   probeSearchBackend,
@@ -266,6 +268,21 @@ async function saveGenerationMetrics(metric) {
   )
 }
 
+const upstreamRetryLogger =
+  (generationId) =>
+  ({ retry, retries, delayMs, status, error }) =>
+    app.log.warn(
+      {
+        generationId,
+        retry,
+        retries,
+        delayMs,
+        status,
+        code: error?.code ?? error?.cause?.code,
+      },
+      'Retrying failed model request'
+    )
+
 /** Prepare and run one web chat turn entirely on the server-owned generation job. */
 async function runWebGeneration({
   id,
@@ -301,6 +318,8 @@ async function runWebGeneration({
   )
 
   try {
+    const requestRetries = await readRequestRetries(userId)
+    const onRetry = upstreamRetryLogger(id)
     const skillSession = typeof sessionId === 'string' ? await getSession(userId, sessionId) : null
     const activeSkillNames = (skillSession?.data.activeSkills ?? []).slice(0, 10)
     const activeSkillDefs = await Promise.all(activeSkillNames.map((name) => loadSkill(name, true)))
@@ -344,7 +363,10 @@ async function runWebGeneration({
     const providerBody = capabilityRuntime.body
     const builtinTools = capabilityRuntime.tools
     const builtinRunner = capabilityRuntime.execute
-    const adapter = resolved.kind === 'deepseek' ? null : createAdapter(resolved, loadFile)
+    const adapter =
+      resolved.kind === 'deepseek'
+        ? null
+        : createAdapter(resolved, loadFile, { retryCount: requestRetries, onRetry })
     metric.toolsTokens = estimateTokens(body?.tools ?? [])
     metric.messageTokens = estimateTokens(providerBody?.messages ?? [])
     let roundFirstContentAt = null
@@ -353,6 +375,8 @@ async function runWebGeneration({
       apiKey: resolved.apiKey,
       body: providerBody,
       maxToolRounds: await readToolRounds(userId),
+      retryCount: requestRetries,
+      onRetry,
       signal,
       output,
       userId,
@@ -417,8 +441,10 @@ async function runWebGeneration({
 }
 
 /** Run one DSH API generation through the same detached job runner. */
-async function runDshGeneration({ userId, body, resolved, signal, emit }) {
+async function runDshGeneration({ id, userId, body, resolved, signal, emit }) {
   const output = createJobOutput(emit, signal)
+  const requestRetries = await readRequestRetries(userId)
+  const onRetry = upstreamRetryLogger(id)
   if (resolved.kind === 'deepseek') {
     return streamDeepSeekMessage({
       apiKey: resolved.apiKey,
@@ -426,13 +452,15 @@ async function runDshGeneration({ userId, body, resolved, signal, emit }) {
       signal,
       output,
       onEvent() {},
+      retryCount: requestRetries,
+      onRetry,
     })
   }
   const searchEnabled =
     Array.isArray(body?.tools) && body.tools.some((tool) => tool?.name === 'deepseek_web_search')
   const searchBackend = await resolveSearchBackend(userId)
   const loadFile = (fileId) => loadAttachment(userId, fileId)
-  const adapter = createAdapter(resolved, loadFile)
+  const adapter = createAdapter(resolved, loadFile, { retryCount: requestRetries, onRetry })
   const capabilityRuntime = await buildCapabilityRuntime(webCapabilities, {
     body: { ...body, tools: [] },
     model: resolved.model,
@@ -450,6 +478,8 @@ async function runDshGeneration({ userId, body, resolved, signal, emit }) {
     signal,
     output,
     userId,
+    retryCount: requestRetries,
+    onRetry,
     openStream: adapter.openStream,
     builtinTools: capabilityRuntime.tools,
     builtinRunner: capabilityRuntime.execute,
@@ -684,6 +714,7 @@ app.get('/api/v1/settings', async (request) => {
     deepseekConfigured: Boolean(deepseek),
     compaction: await readCompactionSettings(request.chatUser.id),
     toolRounds: await readToolRounds(request.chatUser.id),
+    requestRetries: await readRequestRetries(request.chatUser.id),
     genuiAvailable: genuiDeploymentEnabled(),
     settings: {},
   }
@@ -861,6 +892,26 @@ app.put('/api/v1/settings/tool-rounds', async (request, reply) => {
       reply,
       400,
       error instanceof Error ? error.message : 'Unable to save tool rounds.'
+    )
+  }
+})
+
+app.put('/api/v1/settings/request-retries', async (request, reply) => {
+  const { retries } = request.body ?? {}
+  if (!Number.isInteger(retries) || retries < REQUEST_RETRY_MIN || retries > REQUEST_RETRY_MAX) {
+    return errorResponse(
+      reply,
+      400,
+      `Request retries must be an integer between ${REQUEST_RETRY_MIN} and ${REQUEST_RETRY_MAX}.`
+    )
+  }
+  try {
+    return { requestRetries: await saveRequestRetries(request.chatUser.id, retries) }
+  } catch (error) {
+    return errorResponse(
+      reply,
+      400,
+      error instanceof Error ? error.message : 'Unable to save request retries.'
     )
   }
 })

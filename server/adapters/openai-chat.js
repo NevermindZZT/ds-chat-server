@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { apiEndpoint, assertSafeBaseUrl } from '../providers.js'
+import { fetchWithRetry } from '../upstream-retry.js'
 import { combineSignal } from './common.js'
 import {
   emptyUsage,
@@ -208,8 +209,9 @@ const chatText = (message) => {
  * OpenAI Chat Completions 适配器：把 Anthropic 形状的请求转成 chat/completions，
  * 再把流式 chunk 转回 Anthropic 事件，供现有 MCP 工具循环与浏览器消费。
  */
-export const createChatAdapter = (provider, model) => {
+export const createChatAdapter = (provider, model, retryOptions = {}) => {
   const endpoint = apiEndpoint(provider.baseUrl, provider.kind)
+  const { retryCount, onRetry } = retryOptions
   const headers = {
     Authorization: `Bearer ${provider.apiKey}`,
     'Content-Type': 'application/json',
@@ -412,12 +414,20 @@ export const createChatAdapter = (provider, model) => {
       await assertSafeBaseUrl(provider.baseUrl, provider.allowPrivateNetwork)
       const payload = await buildPayload(body, provider, model, true)
       const titlePromise = maybeTitle(body, complete)
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-        signal: combineSignal(signal, 10 * 60_000),
-        redirect: 'error',
+      const response = await fetchWithRetry({
+        retries: retryCount,
+        signal,
+        onRetry,
+        request: async () => {
+          await assertSafeBaseUrl(provider.baseUrl, provider.allowPrivateNetwork)
+          return fetch(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload),
+            signal: combineSignal(signal, 10 * 60_000),
+            redirect: 'error',
+          })
+        },
       })
       if (!response.ok || !response.body) {
         return { error: errorFromText(await response.text().catch(() => ''), response.status) }

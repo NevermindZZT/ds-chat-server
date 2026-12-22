@@ -379,6 +379,12 @@ export const zh = {
   toolRoundLimit: '最多轮次',
   toolRoundSaved: '工具轮次已保存。',
   toolRoundSaveFailed: '工具轮次保存失败。',
+  requestRetrySettings: '请求重试',
+  requestRetryDescription:
+    '回答生成时，模型请求因网络错误、限流或服务端错误失败后自动重试的次数。0 表示不重试，仅重试尚未开始输出内容的请求。',
+  requestRetryLimit: '重试次数',
+  requestRetrySaved: '请求重试次数已保存。',
+  requestRetrySaveFailed: '请求重试次数保存失败。',
   genuiSettings: '生成式界面',
   genuiEnabled: '允许模型生成界面组件',
   genuiDescription:

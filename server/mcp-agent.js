@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { callMcpTool, listMcpTools } from './mcp.js'
 import { defaultToolRounds, normalizeToolRounds } from './tooling.js'
+import { fetchWithRetry } from './upstream-retry.js'
 
 const API_ORIGIN = 'https://api.deepseek.com'
 const FILES_BETA = 'files-api-2025-04-14'
@@ -442,21 +443,27 @@ function toolResultBlock(toolUse, result) {
   }
 }
 
-async function openDeepSeekStream(apiKey, body, signal) {
+async function openDeepSeekStream(apiKey, body, signal, { retryCount, onRetry } = {}) {
   const hasFiles = body.messages?.some(
     (message) =>
       Array.isArray(message.content) &&
       message.content.some((block) => block?.type === 'image' || block?.type === 'document')
   )
-  const response = await fetch(`${API_ORIGIN}/anthropic/v1/messages`, {
-    method: 'POST',
-    headers: deepseekHeaders(apiKey, {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-      ...(hasFiles ? { 'anthropic-beta': FILES_BETA } : {}),
-    }),
-    body: JSON.stringify({ ...body, stream: true }),
+  const response = await fetchWithRetry({
+    retries: retryCount,
     signal,
+    onRetry,
+    request: () =>
+      fetch(`${API_ORIGIN}/anthropic/v1/messages`, {
+        method: 'POST',
+        headers: deepseekHeaders(apiKey, {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          ...(hasFiles ? { 'anthropic-beta': FILES_BETA } : {}),
+        }),
+        body: JSON.stringify({ ...body, stream: true }),
+        signal,
+      }),
   })
   if (!response.ok || !response.body) {
     const errorText = await response.text().catch(() => '')
@@ -932,6 +939,8 @@ async function writeToolActivityBlocks({
  * @param {(durationMs: number) => void} [options.onToolTime] - Best-effort callback with each tool execution's wall time.
  * @param {(requestBody: object) => void} [options.onContext] - Best-effort callback with each upstream request body, for context-size accounting.
  * @param {number} [options.maxToolRounds] - Tool rounds allowed for this answer; defaults to the user setting or deployment default.
+ * @param {number} [options.retryCount] - Extra attempts for a failed DeepSeek model request.
+ * @param {(info: object) => void} [options.onRetry] - Best-effort callback when a request is retried.
  * @returns {Promise<{status: 'completed' | 'aborted' | 'error', error?: {status: number, message: string, code?: string}}>}
  */
 export async function streamDeepSeekWithMcp({
@@ -947,6 +956,8 @@ export async function streamDeepSeekWithMcp({
   builtinTools = [],
   builtinRunner = null,
   maxToolRounds,
+  retryCount,
+  onRetry,
 }) {
   if (signal?.aborted) {
     return { status: 'aborted' }
@@ -955,7 +966,8 @@ export async function streamDeepSeekWithMcp({
 
   const open =
     openStream ??
-    ((requestBody, requestSignal) => openDeepSeekStream(apiKey, requestBody, requestSignal))
+    ((requestBody, requestSignal) =>
+      openDeepSeekStream(apiKey, requestBody, requestSignal, { retryCount, onRetry }))
 
   let mcpTools
   try {
@@ -1061,6 +1073,13 @@ export async function streamDeepSeekWithMcp({
         await output.preStreamError(502, message, 'model_request_failed')
       }
       return { status: 'error', error: { status: 502, message, code: 'model_request_failed' } }
+    }
+
+    if (signal?.aborted) {
+      if (streamStarted) {
+        output.end()
+      }
+      return { status: 'aborted' }
     }
 
     if (round.error) {

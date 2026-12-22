@@ -395,6 +395,12 @@ export const en = {
   toolRoundLimit: 'Maximum rounds',
   toolRoundSaved: 'Tool rounds saved.',
   toolRoundSaveFailed: 'Unable to save tool rounds.',
+  requestRetrySettings: 'Request retries',
+  requestRetryDescription:
+    'How many times a model request is retried after a network error, rate limit, or server error while generating a reply. 0 disables retries; only requests that have not started output are retried.',
+  requestRetryLimit: 'Retries',
+  requestRetrySaved: 'Request retries saved.',
+  requestRetrySaveFailed: 'Unable to save request retries.',
   genuiSettings: 'Generative UI',
   genuiEnabled: 'Allow generated UI blocks',
   genuiDescription:

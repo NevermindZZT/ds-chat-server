@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { apiEndpoint, assertSafeBaseUrl } from '../providers.js'
+import { fetchWithRetry } from '../upstream-retry.js'
 import {
   combineSignal,
   emptyUsage,
@@ -189,8 +190,9 @@ const responseText = (result) => {
 }
 
 /** OpenAI Responses API 适配器 */
-export const createResponsesAdapter = (provider, model) => {
+export const createResponsesAdapter = (provider, model, retryOptions = {}) => {
   const endpoint = apiEndpoint(provider.baseUrl, provider.kind)
+  const { retryCount, onRetry } = retryOptions
   const headers = {
     Authorization: `Bearer ${provider.apiKey}`,
     'Content-Type': 'application/json',
@@ -420,12 +422,20 @@ export const createResponsesAdapter = (provider, model) => {
       await assertSafeBaseUrl(provider.baseUrl, provider.allowPrivateNetwork)
       const payload = await buildPayload(body, provider, model, true)
       const titlePromise = maybeTitle(body, complete)
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-        signal: combineSignal(signal, 10 * 60_000),
-        redirect: 'error',
+      const response = await fetchWithRetry({
+        retries: retryCount,
+        signal,
+        onRetry,
+        request: async () => {
+          await assertSafeBaseUrl(provider.baseUrl, provider.allowPrivateNetwork)
+          return fetch(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload),
+            signal: combineSignal(signal, 10 * 60_000),
+            redirect: 'error',
+          })
+        },
       })
       if (!response.ok || !response.body) {
         return { error: errorFromText(await response.text().catch(() => ''), response.status) }

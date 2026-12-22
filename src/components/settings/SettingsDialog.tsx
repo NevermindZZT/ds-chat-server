@@ -53,6 +53,7 @@ import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
 import { AccountSetting } from './AccountSetting.js'
 import { ContextCompactionSetting } from './ContextCompactionSetting.js'
 import { ToolLimitSetting } from './ToolLimitSetting.js'
+import { RequestRetrySetting } from './RequestRetrySetting.js'
 import { ExtensionsSetting } from './ExtensionsSetting.js'
 import { GenuiSetting } from './GenuiSetting.js'
 import { ProvidersSetting } from './ProvidersSetting.js'
@@ -143,6 +144,7 @@ const SettingsContent = ({
               <LocationSetting />
               <ContextCompactionSetting />
               <ToolLimitSetting />
+              <RequestRetrySetting />
               <GenuiSetting />
             </>
           ) : section === 'account' ? (
