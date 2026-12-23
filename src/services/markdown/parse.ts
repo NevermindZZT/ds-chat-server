@@ -7,6 +7,7 @@ import { gfm } from 'micromark-extension-gfm'
 import { math } from 'micromark-extension-llm-math'
 import type { Source } from '../chat/view.js'
 import { convertHtmlTablesToMarkdown } from '../../../shared/html-table.js'
+import { normalizeMarkdownHeadings } from '../../../shared/markdown-headings.js'
 
 /** 正文里的 [citation:N]，已换成对应来源 */
 export interface CitationNode extends MdAstNode {
@@ -36,7 +37,7 @@ export function toMdAst(
   input: string,
   { sources, disableLink }: { sources: Source[] | undefined; disableLink: boolean }
 ): Root {
-  const markdown = convertHtmlTablesToMarkdown(input)
+  const markdown = normalizeMarkdownHeadings(convertHtmlTablesToMarkdown(input))
   const ast = fromMarkdown(markdown, {
     extensions: [
       // codeIndented 语法导致有前导空格的列表无法正常渲染
