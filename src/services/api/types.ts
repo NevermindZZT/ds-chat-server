@@ -56,6 +56,8 @@ export type ServerToolUseBlock = {
   input: ServerToolInput
   caller: { type: 'direct' }
   kind: ServerToolKind
+  /** 实际执行搜索的后端；原生 DeepSeek 搜索缺省时为 deepseek */
+  backend?: 'deepseek' | 'tavily'
 }
 
 export type WebSearchResult = {
@@ -87,6 +89,8 @@ export type WebSearchToolResultBlock = {
   /** 成功且无可见结果时为 []；失败时为只含一个错误项的数组 */
   content: (WebSearchResult | WebSearchToolResultError)[]
   kind: 'search' | 'deep_search' | 'image_search' | 'deep_image_search'
+  /** 实际执行搜索的后端；旧记录可能缺省 */
+  backend?: 'deepseek' | 'tavily'
 }
 
 export type WebFetchResult = {

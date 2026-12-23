@@ -39,6 +39,9 @@ export const isImageSearchKind = (kind: ServerToolKind) =>
 
 export type SearchBackend = 'deepseek' | 'tavily'
 
+const toSearchBackend = (value: unknown): SearchBackend | null =>
+  value === 'tavily' ? 'tavily' : value === 'deepseek' ? 'deepseek' : null
+
 export type SearchStep = {
   type: 'search'
   /** 该步骤首次调用的 ID，空查询的图搜也有稳定标识 */
@@ -360,10 +363,11 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
                 : []
             )
           : []
-      const backend: SearchBackend =
-        (result as { backend?: string } | undefined)?.backend === 'tavily'
-          ? 'tavily'
-          : 'deepseek'
+      const resultBackend = result
+        ? toSearchBackend((result as { backend?: unknown }).backend)
+        : null
+      const blockBackend = toSearchBackend((block as { backend?: unknown }).backend)
+      const knownBackend = resultBackend ?? blockBackend
       // 普通搜索按种类聚合到首次出现的位置；边想边搜只合并相邻、同种类的调用。
       const target = isDeepSearchKind(kind)
         ? last?.type === 'search' && last.kind === kind
@@ -374,13 +378,16 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
         target.queries.push(...queries)
         target.results.push(...found.filter((source) => !target.results.includes(source)))
         target.status = mergeStatus([target.status, status])
-        target.backend = backend
+        // 后端在一次回答内固定；结果块到达前不要用调用块的默认值覆盖已知后端。
+        if (resultBackend) {
+          target.backend = resultBackend
+        }
       } else {
         const step: SearchStep = {
           type: 'search',
           key: block.id,
           kind,
-          backend,
+          backend: knownBackend ?? 'deepseek',
           queries: [...queries],
           results: found,
           status,

@@ -4,6 +4,7 @@
  * @property {string} description
  * @property {object} input_schema
  * @property {string} [serverName]
+ * @property {string} [backend] 可选的实际执行后端标识（如 deepseek / tavily）
  *
  * @typedef {Object} ToolResult
  * @property {string} text 发给模型的文本

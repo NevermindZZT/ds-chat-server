@@ -96,7 +96,7 @@ test('web capability exposes search and read_url tools when enabled', async () =
     userId: 'u',
     searchEnabled: true,
     searchBackend: {
-      id: 'fake',
+      id: 'tavily',
       async search(query) {
         return {
           results: [
@@ -114,8 +114,13 @@ test('web capability exposes search and read_url tools when enabled', async () =
     ['read_url', 'web_search']
   )
   assert.equal(runtime.tools[0].serverName, 'Web')
+  assert.deepEqual(
+    runtime.tools.map((entry) => entry.backend),
+    ['tavily', 'tavily']
+  )
   const search = await runtime.execute('web_search', { query: 'hello', count: 1 })
   assert.match(search.text, /Search results for "hello"/)
+  assert.equal(search.backend, 'tavily')
   assert.equal(search.display.kind, 'search')
   const page = await runtime.execute('read_url', { url: 'https://example.com' })
   assert.match(page.text, /page content/)

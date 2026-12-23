@@ -863,6 +863,7 @@ async function writeToolStarts({
       continue
     }
     const input = toolUse.block.input ?? {}
+    const backend = builtinByName?.get(toolUse.block.name)?.backend ?? 'deepseek'
     if (presentation.mode === 'web_search') {
       const queries = typeof input.query === 'string' && input.query ? [input.query] : []
       await writeActivityBlock(
@@ -875,11 +876,11 @@ async function writeToolStarts({
           input: { action: 'search', queries },
           caller: { type: 'direct' },
           kind: 'search',
-          backend: 'deepseek',
+          backend,
         },
         signal
       )
-      starts.push({ presentation, started: true })
+      starts.push({ presentation, started: true, backend })
       continue
     }
     if (presentation.mode === 'read_url') {
@@ -893,11 +894,11 @@ async function writeToolStarts({
           input: { action: 'read_link', url: input.url },
           caller: { type: 'direct' },
           kind: 'read_link',
-          backend: 'deepseek',
+          backend,
         },
         signal
       )
-      starts.push({ presentation, started: true })
+      starts.push({ presentation, started: true, backend })
       continue
     }
     const activityIndex = index++
@@ -955,7 +956,7 @@ async function writeToolCompletions({
           tool_use_id: toolUse.block.id,
           content,
           kind: 'search',
-          backend: result?.backend ?? 'deepseek',
+          backend: result?.backend ?? start.backend ?? 'deepseek',
           // 该结果由服务端按 [n] 编号，前端据此把正文里的 [n] 映射为来源引用。
           numbered: true,
         },

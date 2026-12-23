@@ -228,6 +228,106 @@ test('a model call to dsh-ui is reported as an unknown tool instead of an MCP fa
   assert.match(toolResult.content[0].text, /code-fence label, not a tool/)
 })
 
+test('builtin web search publishes its configured backend before results arrive', async () => {
+  const events = []
+  const requests = []
+  const openStream = async (body) => {
+    requests.push(body)
+    const sse = requests.length === 1 ? toolCallRound('web_search') : finalTextRound('finished')
+    return {
+      response: new Response(sse, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+    }
+  }
+  let startBackend
+  const builtinTools = [
+    {
+      name: 'web_search',
+      description: 'web search',
+      input_schema: { type: 'object', properties: {} },
+      backend: 'tavily',
+    },
+  ]
+  const builtinRunner = async () => {
+    const start = events.find(
+      (entry) =>
+        entry.data?.type === 'content_block_start' &&
+        entry.data.content_block?.type === 'server_tool_use'
+    )
+    startBackend = start?.data.content_block?.backend
+    return {
+      text: 'result',
+      backend: 'tavily',
+      display: {
+        kind: 'search',
+        results: [{ title: 'Example', url: 'https://example.com', snippet: 'snippet' }],
+      },
+    }
+  }
+  const result = await streamDeepSeekWithMcp({
+    apiKey: 'test',
+    body: { messages: [] },
+    userId: '11111111-1111-4111-8111-111111111111',
+    output: createOutput(events),
+    openStream,
+    builtinTools,
+    builtinRunner,
+    maxToolRounds: 3,
+  })
+  assert.equal(result.status, 'completed')
+  assert.equal(startBackend, 'tavily')
+  const resultBlock = events.find(
+    (entry) =>
+      entry.data?.type === 'content_block_start' &&
+      entry.data.content_block?.type === 'web_search_tool_result'
+  )
+  assert.equal(resultBlock?.data.content_block?.backend, 'tavily')
+})
+
+test('failed builtin web search keeps its configured backend', async () => {
+  const events = []
+  const requests = []
+  const openStream = async (body) => {
+    requests.push(body)
+    const sse = requests.length === 1 ? toolCallRound('web_search') : finalTextRound('finished')
+    return {
+      response: new Response(sse, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+    }
+  }
+  const result = await streamDeepSeekWithMcp({
+    apiKey: 'test',
+    body: { messages: [] },
+    userId: '11111111-1111-4111-8111-111111111111',
+    output: createOutput(events),
+    openStream,
+    builtinTools: [
+      {
+        name: 'web_search',
+        description: 'web search',
+        input_schema: { type: 'object', properties: {} },
+        backend: 'tavily',
+      },
+    ],
+    builtinRunner: async () => {
+      throw new Error('search unavailable')
+    },
+    maxToolRounds: 3,
+  })
+  assert.equal(result.status, 'completed')
+  const resultBlock = events.find(
+    (entry) =>
+      entry.data?.type === 'content_block_start' &&
+      entry.data.content_block?.type === 'web_search_tool_result'
+  )
+  assert.equal(resultBlock?.data.content_block?.backend, 'tavily')
+  assert.equal(resultBlock?.data.content_block?.content?.[0]?.type, 'web_search_tool_result_error')
+})
+
 test('each tool round exposes its own usage while the browser receives the cumulative total', async () => {
   const events = []
   const observed = []

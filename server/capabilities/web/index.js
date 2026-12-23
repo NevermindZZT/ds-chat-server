@@ -8,7 +8,10 @@ export const webCapability = {
       return null
     }
     return {
-      tools: builtinToolDefinitions({ search: searchEnabled }),
+      tools: builtinToolDefinitions({ search: searchEnabled }).map((tool) => ({
+        ...tool,
+        backend: searchBackend.id,
+      })),
       execute: createBuiltinRunner(searchBackend, { search: searchEnabled }),
     }
   },
