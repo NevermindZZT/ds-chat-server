@@ -146,7 +146,7 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
         !isString(value.id) ||
         !isString(value.serverName) ||
         !isString(value.toolName) ||
-        !['running', 'done', 'error'].includes(value.status as string) ||
+        !['running', 'done', 'error', 'skipped'].includes(value.status as string) ||
         (value.source !== undefined &&
           !['builtin', 'mcp', 'unknown'].includes(value.source as string)) ||
         !isOptionalString(value.error)

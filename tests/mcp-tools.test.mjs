@@ -440,3 +440,67 @@ test('each tool round exposes its own usage while the browser receives the cumul
     output_tokens: 30,
   })
 })
+
+test('unavailable MCP servers are marked skipped without aborting the reply', async () => {
+  const serverId = 'offline-test-server'
+  await pool.query(
+    `INSERT INTO mcp_servers(user_id,server_id,name,transport,config,enabled)
+     VALUES($1,$2,$3,'streamable-http',$4,true)`,
+    [
+      '11111111-1111-4111-8111-111111111111',
+      serverId,
+      'Offline Test Server',
+      JSON.stringify({ url: 'http://127.0.0.1:1/mcp' }),
+    ]
+  )
+  try {
+    const events = []
+    const requests = []
+    const openStream = async (body) => {
+      requests.push(body)
+      return {
+        response: new Response(finalTextRound('still answered'), {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+      }
+    }
+    const result = await streamDeepSeekWithMcp({
+      apiKey: 'test',
+      body: { messages: [] },
+      userId: '11111111-1111-4111-8111-111111111111',
+      output: createOutput(events),
+      openStream,
+      maxToolRounds: 3,
+    })
+    assert.equal(result.status, 'completed')
+    assert.equal(requests.length, 1)
+    const skipped = events.find(
+      (entry) =>
+        entry.data?.type === 'content_block_start' &&
+        entry.data.content_block?.type === 'mcp_tool_activity' &&
+        entry.data.content_block?.status === 'skipped'
+    )
+    assert.ok(skipped, 'the unavailable server should be emitted as a skipped activity')
+    assert.equal(skipped.data.content_block.serverName, 'Offline Test Server')
+    assert.equal(skipped.data.content_block.source, 'mcp')
+    assert.match(skipped.data.content_block.error, /Could not connect to MCP server/)
+    assert.ok(
+      events.some(
+        (entry) =>
+          entry.data?.type === 'content_block_delta' &&
+          entry.data.delta?.type === 'text_delta' &&
+          entry.data.delta?.text === 'still answered'
+      )
+    )
+    assert.equal(
+      events.some((entry) => entry.data?.type === 'error' || entry.eventName === 'error'),
+      false
+    )
+  } finally {
+    await pool.query('DELETE FROM mcp_servers WHERE user_id=$1 AND server_id=$2', [
+      '11111111-1111-4111-8111-111111111111',
+      serverId,
+    ])
+  }
+})

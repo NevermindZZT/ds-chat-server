@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { callMcpTool, listMcpTools } from './mcp.js'
+import { callMcpTool, listMcpToolsSkippingUnavailable } from './mcp.js'
 import { defaultToolRounds, normalizeToolRounds } from './tooling.js'
 import { fetchWithRetry } from './upstream-retry.js'
 
@@ -1078,8 +1078,11 @@ export async function streamDeepSeekWithMcp({
       openDeepSeekStream(apiKey, requestBody, requestSignal, { retryCount, onRetry }))
 
   let mcpTools
+  let skippedMcpServers = []
   try {
-    mcpTools = await listMcpTools(userId, true)
+    const discovered = await listMcpToolsSkippingUnavailable(userId, signal)
+    mcpTools = discovered.tools
+    skippedMcpServers = discovered.skipped
   } catch (error) {
     if (signal?.aborted) {
       return { status: 'aborted' }
@@ -1120,6 +1123,22 @@ export async function streamDeepSeekWithMcp({
   let includeTools = true
   let streamStarted = false
   let activityIndex = MCP_ACTIVITY_INDEX_START
+  for (const server of skippedMcpServers) {
+    await writeActivityBlock(
+      output,
+      activityIndex++,
+      {
+        type: 'mcp_tool_activity',
+        id: `mcp-skipped-${server.id}`,
+        serverName: server.name,
+        toolName: '',
+        status: 'skipped',
+        source: 'mcp',
+        error: server.message,
+      },
+      signal
+    )
+  }
   const usageTotals = {
     input_tokens: 0,
     cache_creation_input_tokens: 0,

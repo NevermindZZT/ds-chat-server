@@ -215,7 +215,7 @@ export type McpToolActivityBlock = {
   id: string
   serverName: string
   toolName: string
-  status: 'running' | 'done' | 'error'
+  status: 'running' | 'done' | 'error' | 'skipped'
   /** builtin 与 mcp 区分真实工具；unknown 是模型请求了未注册工具，不是 MCP 故障。 */
   source?: 'builtin' | 'mcp' | 'unknown'
   error?: string

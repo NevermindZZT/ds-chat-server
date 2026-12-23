@@ -958,14 +958,7 @@ export async function probeMcpServer(userId, id, signal) {
   }
 }
 
-/**
- * Discover tools for this user's servers without executing them. Listing fails clearly if a
- * server is unavailable or the configured server/tool limits would produce an incomplete catalog.
- * @param {string} userId - Authenticated account UUID.
- * @param {boolean} [onlyEnabled=true] - When false, also probe disabled rows for discovery.
- * @returns {Promise<object[]>} Bounded tools with server ID, name, schema, and qualified name.
- */
-export async function listMcpTools(userId, onlyEnabled = true) {
+async function collectMcpTools(userId, { onlyEnabled, skipUnavailable, signal }) {
   if (typeof onlyEnabled !== 'boolean') {
     fail('onlyEnabled must be a boolean.', 'MCP_INVALID_FILTER')
   }
@@ -980,11 +973,12 @@ export async function listMcpTools(userId, onlyEnabled = true) {
 
   const totalLimit = boundedInteger('MCP_MAX_TOTAL_TOOLS', 500, 1, 2_000)
   const deadline = createOperationDeadline(
-    undefined,
+    signal,
     boundedInteger('MCP_LIST_TIMEOUT_MS', 60_000, 1_000, 300_000),
     'tool discovery'
   )
   const tools = []
+  const skipped = []
 
   try {
     for (const server of servers) {
@@ -995,25 +989,65 @@ export async function listMcpTools(userId, onlyEnabled = true) {
         )
       }
       const perServerLimit = Math.min(maxToolCount(), totalLimit - tools.length)
-      const catalog = await withMcpClient(
-        server,
-        deadline.signal,
-        (client) => readToolCatalog(client, server, deadline.signal, perServerLimit),
-        { operationLabel: 'MCP tool listing', operationCode: 'MCP_TOOL_LIST_FAILED' }
-      )
-      if (catalog.truncated) {
-        fail(
-          `MCP server "${server.name}" advertises more than the configured ${perServerLimit}-tool listing limit.`,
-          'MCP_TOOL_LIST_LIMIT'
+      try {
+        const catalog = await withMcpClient(
+          server,
+          deadline.signal,
+          (client) => readToolCatalog(client, server, deadline.signal, perServerLimit),
+          { operationLabel: 'MCP tool listing', operationCode: 'MCP_TOOL_LIST_FAILED' }
         )
+        if (catalog.truncated) {
+          fail(
+            `MCP server "${server.name}" advertises more than the configured ${perServerLimit}-tool listing limit.`,
+            'MCP_TOOL_LIST_LIMIT'
+          )
+        }
+        tools.push(...catalog.tools)
+      } catch (error) {
+        if (!skipUnavailable || signal?.aborted) {
+          throw error
+        }
+        skipped.push({
+          id: server.id,
+          name: server.name,
+          code: error instanceof McpRuntimeError ? error.code : 'MCP_TOOL_LIST_FAILED',
+          message:
+            error instanceof Error ? error.message : `MCP server "${server.name}" is unavailable.`,
+        })
       }
-      tools.push(...catalog.tools)
     }
 
-    return tools
+    return { tools, skipped }
   } finally {
     deadline.dispose()
   }
+}
+
+/**
+ * Discover tools for this user's servers without executing them. Listing fails clearly if a
+ * server is unavailable or the configured server/tool limits would produce an incomplete catalog.
+ * @param {string} userId - Authenticated account UUID.
+ * @param {boolean} [onlyEnabled=true] - When false, also probe disabled rows for discovery.
+ * @returns {Promise<object[]>} Bounded tools with server ID, name, schema, and qualified name.
+ */
+export async function listMcpTools(userId, onlyEnabled = true) {
+  const { tools } = await collectMcpTools(userId, {
+    onlyEnabled,
+    skipUnavailable: false,
+    signal: undefined,
+  })
+  return tools
+}
+
+/**
+ * Chat discovery: skip individual unavailable servers, keep available tools, and report skipped
+ * servers so the reply can continue with an explicit skipped marker.
+ * @param {string} userId - Authenticated account UUID.
+ * @param {AbortSignal} [signal] - Optional request cancellation.
+ * @returns {Promise<{tools: object[], skipped: {id: string, name: string, code: string, message: string}[]}>}
+ */
+export async function listMcpToolsSkippingUnavailable(userId, signal) {
+  return collectMcpTools(userId, { onlyEnabled: true, skipUnavailable: true, signal })
 }
 
 function parseQualifiedName(qualifiedName) {

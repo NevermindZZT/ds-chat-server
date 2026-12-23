@@ -195,32 +195,40 @@ const McpToolRow = ({ step, isLast }: { step: McpToolStep; isLast: boolean }) =>
   const activity = step.activity
   const failed = activity.status === 'error'
   const running = activity.status === 'running'
+  const skipped = activity.status === 'skipped'
   // 旧会话没有 source：此前只有未知工具会落到 MCP server 兜底名，据此兼容旧记录。
   const source = activity.source ?? (activity.serverName === 'MCP server' ? 'unknown' : 'mcp')
   const labelKey =
     source === 'unknown'
       ? 'unknownTool'
       : source === 'mcp'
-        ? failed
-          ? 'mcpToolError'
-          : running
-            ? 'mcpToolRunning'
-            : 'mcpToolDone'
-        : failed
-          ? 'toolError'
-          : running
-            ? 'toolRunning'
-            : 'toolDone'
-  const detail =
-    source === 'unknown' ? activity.toolName : `${activity.serverName} / ${activity.toolName}`
+        ? skipped
+          ? 'mcpToolSkipped'
+          : failed
+            ? 'mcpToolError'
+            : running
+              ? 'mcpToolRunning'
+              : 'mcpToolDone'
+        : skipped
+          ? 'toolSkipped'
+          : failed
+            ? 'toolError'
+            : running
+              ? 'toolRunning'
+              : 'toolDone'
+  const detail = skipped
+    ? activity.serverName
+    : source === 'unknown'
+      ? activity.toolName
+      : `${activity.serverName} / ${activity.toolName}`
   return (
     <div className={clsx(styles.row, !isLast && styles.withLine)}>
       <span className={styles.rowIcon}>
-        {failed ? <IconBrowseWarningOutline16 /> : <IconBrowseOutline16 />}
+        {failed || skipped ? <IconBrowseWarningOutline16 /> : <IconBrowseOutline16 />}
       </span>
       <span
         className={clsx(styles.summary, running && styles.shimmer)}
-        title={failed ? activity.error : undefined}
+        title={failed || skipped ? activity.error : undefined}
       >
         {t(labelKey)}: {detail}
       </span>
