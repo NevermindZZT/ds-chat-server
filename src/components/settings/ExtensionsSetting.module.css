@@ -124,8 +124,17 @@
   justify-content: space-between;
 }
 
-.form button {
-  justify-self: start;
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.editingLabel {
+  margin: 0;
+  color: var(--dsw-alias-brand-text);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .pairCode {

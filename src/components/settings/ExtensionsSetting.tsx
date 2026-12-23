@@ -12,16 +12,17 @@ type McpServer = {
   id: string
   name: string
   transport: string
-  config: { url?: string; command?: string; args?: string[] }
+  config: { url?: string; command?: string; args?: string[]; cwd?: string }
   enabled: boolean
 }
 type Skill = { name: string; description: string; source: string }
 
 const requestJson = async (url: string, init: RequestInit = {}) => {
+  const hasBody = init.body !== undefined && init.body !== null
   const response = await fetch(url, {
     ...init,
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...init.headers },
+    headers: { ...(hasBody ? { 'Content-Type': 'application/json' } : {}), ...init.headers },
   })
   const result = await response.json()
   if (!response.ok) {
@@ -51,7 +52,19 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
   const [pairExpiresAt, setPairExpiresAt] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
   const folderInput = useRef<HTMLInputElement>(null)
+  const formRef = useRef<HTMLDivElement>(null)
+
+  const clearForm = () => {
+    setEditingId(null)
+    setName('')
+    setUrl('')
+    setCommand('')
+    setArgs('')
+    setEnvJson('')
+    setToken('')
+  }
 
   const refresh = useCallback(async () => {
     if (section === 'mcp') {
@@ -70,6 +83,12 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
     folderInput.current?.setAttribute('webkitdirectory', '')
     folderInput.current?.setAttribute('directory', '')
   }, [])
+
+  useEffect(() => {
+    if (editingId) {
+      formRef.current?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [editingId])
 
   const run = async (work: () => Promise<void>) => {
     if (busy) {
@@ -93,11 +112,25 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
       setPairExpiresAt(result.expiresAt)
     })
 
-  const addServer = () =>
+  const startEditServer = (server: McpServer) => {
+    setEditingId(server.id)
+    setName(server.name)
+    setTransport(server.transport === 'stdio' ? 'stdio' : 'streamable-http')
+    setUrl(server.config.url ?? '')
+    setCommand(server.config.command ?? '')
+    setArgs((server.config.args ?? []).join('\n'))
+    setEnvJson('')
+    setToken('')
+    setStatus('')
+  }
+
+  const saveServer = () =>
     run(async () => {
       if (!name.trim() || (transport === 'streamable-http' ? !url.trim() : !command.trim())) {
         return
       }
+      const editingServer = editingId ? servers.find((server) => server.id === editingId) : undefined
+      const transportChanged = Boolean(editingServer && editingServer.transport !== transport)
       let secrets: Record<string, unknown> | undefined
       if (transport === 'streamable-http' && token) {
         secrets = { headers: { Authorization: `Bearer ${token}` } }
@@ -118,25 +151,23 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
                 .split(/\r?\n/)
                 .map((arg) => arg.trim())
                 .filter(Boolean),
-              cwd: '/data',
+              cwd:
+                editingServer?.transport === 'stdio' && editingServer.config.cwd
+                  ? editingServer.config.cwd
+                  : '/data',
             }
       await requestJson('/api/v1/mcp/servers', {
         method: 'POST',
         body: JSON.stringify({
-          id: createId(),
+          id: editingId ?? createId(),
           name: name.trim(),
           transport,
           config,
-          enabled: false,
-          ...(secrets ? { secrets } : {}),
+          ...(editingId ? {} : { enabled: false }),
+          ...(secrets ? { secrets } : transportChanged ? { secrets: null } : {}),
         }),
       })
-      setName('')
-      setUrl('')
-      setCommand('')
-      setArgs('')
-      setEnvJson('')
-      setToken('')
+      clearForm()
       await refresh()
     })
 
@@ -157,6 +188,9 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
       setProbes((current) =>
         Object.fromEntries(Object.entries(current).filter(([key]) => key !== server.id))
       )
+      if (editingId === server.id) {
+        clearForm()
+      }
       await refresh()
     })
 
@@ -267,6 +301,14 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
                   variant="outlined"
                   size="s"
                   disabled={busy}
+                  onClick={() => startEditServer(server)}
+                >
+                  {t('mcpEditServer')}
+                </Button>
+                <Button
+                  variant="outlined"
+                  size="s"
+                  disabled={busy}
                   onClick={() => void probeServer(server)}
                 >
                   {t('mcpProbe')}
@@ -292,7 +334,14 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
               ) : null}
             </div>
           ))}
-          <div className={styles.form}>
+          <div className={styles.form} ref={formRef}>
+            {editingId ? (
+              <p className={styles.editingLabel}>
+                {t('mcpEditingServer', {
+                  name: servers.find((server) => server.id === editingId)?.name ?? name,
+                })}
+              </p>
+            ) : null}
             <input
               aria-label={t('mcpServerName')}
               placeholder={t('mcpServerName')}
@@ -321,7 +370,7 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
                   aria-label="Bearer token"
                   type="password"
                   autoComplete="new-password"
-                  placeholder="Bearer token (optional)"
+                  placeholder={editingId ? t('mcpTokenKeep') : 'Bearer token (optional)'}
                   value={token}
                   onChange={(event) => setToken(event.target.value)}
                 />
@@ -343,7 +392,7 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
                 />
                 <textarea
                   aria-label={t('mcpEnv')}
-                  placeholder={t('mcpEnv')}
+                  placeholder={editingId ? t('mcpEnvKeep') : t('mcpEnv')}
                   rows={3}
                   value={envJson}
                   onChange={(event) => setEnvJson(event.target.value)}
@@ -351,18 +400,25 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
                 <small className={styles.description}>{t('mcpStdioHint')}</small>
               </>
             )}
-            <Button
-              variant="outlined"
-              size="m"
-              disabled={
-                busy ||
-                !name.trim() ||
-                (transport === 'streamable-http' ? !url.trim() : !command.trim())
-              }
-              onClick={() => void addServer()}
-            >
-              {t('mcpAddServer')}
-            </Button>
+            <div className={styles.formActions}>
+              <Button
+                variant="outlined"
+                size="m"
+                disabled={
+                  busy ||
+                  !name.trim() ||
+                  (transport === 'streamable-http' ? !url.trim() : !command.trim())
+                }
+                onClick={() => void saveServer()}
+              >
+                {editingId ? t('mcpSaveServer') : t('mcpAddServer')}
+              </Button>
+              {editingId ? (
+                <Button variant="outlined" size="m" disabled={busy} onClick={clearForm}>
+                  {t('mcpCancelEdit')}
+                </Button>
+              ) : null}
+            </div>
           </div>
         </section>
       ) : null}
