@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { zipSync } from 'fflate'
 import { useTranslate } from '../../i18n/index.js'
+import { createId } from '../../utils/id.js'
 import { Button } from '../base/Button.js'
 import { Select } from '../base/Select.js'
 import { Switch } from '../base/Switch.js'
@@ -122,7 +123,7 @@ export const ExtensionsSetting = ({ section }: { section: Section }) => {
       await requestJson('/api/v1/mcp/servers', {
         method: 'POST',
         body: JSON.stringify({
-          id: crypto.randomUUID(),
+          id: createId(),
           name: name.trim(),
           transport,
           config,
