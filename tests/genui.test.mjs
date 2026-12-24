@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { GENUI_SYSTEM_PROMPT } from '../server/genui-prompt.js'
 import { prepareGenuiRequestBody, stripClosedGenuiFences } from '../server/genui.js'
+import { GENUI_MAX_CODE } from '../shared/genui-limits.js'
 import {
   isGenuiFenceLanguage,
   normalizeGenuiFenceLanguage,
@@ -27,6 +28,7 @@ test('GenUI prompt is fence-only, has no tool examples, and matches native limit
   assert.match(GENUI_SYSTEM_PROMPT, /Never call or request a tool named dsh-ui/i)
   assert.match(GENUI_SYSTEM_PROMPT, /grid \{items, cols\?: 1-12/)
   assert.match(GENUI_SYSTEM_PROMPT, /60 points per series and 8 series/)
+  assert.ok(GENUI_SYSTEM_PROMPT.includes(`code/svg/visual HTML ${GENUI_MAX_CODE} characters`))
   assert.match(GENUI_SYSTEM_PROMPT, /Do not call|Never call/)
   assert.equal(/\bpanel\b/i.test(GENUI_SYSTEM_PROMPT), false)
   assert.equal(/\bappend\b/i.test(GENUI_SYSTEM_PROMPT), false)

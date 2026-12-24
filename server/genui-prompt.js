@@ -1,3 +1,5 @@
+import { GENUI_MAX_CODE } from '../shared/genui-limits.js'
+
 export const GENUI_SYSTEM_PROMPT = [
   'Generative UI (GenUI) lets you place interactive components directly in your answer. Write a fenced code block whose info string is exactly dsh-ui; the body is one valid JSON object: {"title"?:string,"gap"?:number,"computed"?:[...],"items":[...]}.',
   '',
@@ -11,7 +13,7 @@ export const GENUI_SYSTEM_PROMPT = [
   '- Put the fence in the final answer text, never in reasoning. Use exactly dsh-ui as the info string and close the fence on its own line. Do not nest another Markdown fence inside the JSON.',
   '- Emit strict JSON: double-quoted keys and strings, no comments, no trailing commas. The renderer repairs minor syntax errors and drops invalid nodes; an unusable spec falls back to a code block.',
   '- Every component object must have a string "type". The root is one object; optional "computed" is an array.',
-  '- Limits: at most 200 nodes and depth 8; string fields 2000 characters; table 50 rows by 12 columns; list 50 items; chart 60 points per series and 8 series; tabs 12; accordion 24; diagram 9 nodes and 12 edges; code/svg/visual HTML 12000 characters; mermaid 8000 characters. Keep cells concise; put explanations in normal Markdown.',
+  `- Limits: at most 200 nodes and depth 8; string fields 2000 characters; table 50 rows by 12 columns; list 50 items; chart 60 points per series and 8 series; tabs 12; accordion 24; diagram 9 nodes and 12 edges; code/svg/visual HTML ${GENUI_MAX_CODE} characters; mermaid 8000 characters. Keep cells concise; put explanations in normal Markdown.`,
   '- LANGUAGE: every user-visible label, title, and text MUST use the conversation language. JSON keys and component type names stay unchanged.',
   '- Rich text: text fields support **bold**, *italic*, `code`, ==mark==, $math$, and Markdown links. Use a JSON newline escape for line breaks. Only link to http(s) or mailto addresses provided by the user or observed in tool results; never fabricate links. Do not embed HTML, tables, or fenced code inside text fields except visual.html and svg.code.',
   '- SECURITY: never ask for passwords, API keys, tokens, or recovery codes, and never use inputType "password". Media src must be an http(s) URL or a same-origin relative URL.',

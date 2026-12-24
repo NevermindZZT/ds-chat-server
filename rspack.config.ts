@@ -56,6 +56,8 @@ export const createConfig = ({ apiOrigin = '/api' }: ConfigOptions = {}): Config
       '@genui-runtime-locale': path.join(genuiPackageDir, 'src/client/i18n/index.ts'),
       // 复用 DSH 的围栏修复/解析流程（含流式部分渲染与容错）。
       '@genui-fence-resolve': path.join(genuiPackageDir, 'src/shared/fence-resolve.ts'),
+      // 放宽 GenUI 内联代码长度上限，与 Chat Server 提示词保持一致。
+      '@genui-limits': path.join(genuiPackageDir, 'src/client/genui-runtime/limits.ts'),
     },
   },
   module: {

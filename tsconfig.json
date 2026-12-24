@@ -7,7 +7,8 @@
     "paths": {
       "@changfenhuang/dsh-genui/embed": ["./src/types/dsh-genui-embed.d.ts"],
       "@genui-runtime-locale": ["./src/types/genui-locale.d.ts"],
-      "@genui-fence-resolve": ["./src/types/genui-fence-resolve.d.ts"]
+      "@genui-fence-resolve": ["./src/types/genui-fence-resolve.d.ts"],
+      "@genui-limits": ["./src/types/genui-limits.d.ts"]
     },
     "jsx": "react-jsx",
     "noEmit": true,

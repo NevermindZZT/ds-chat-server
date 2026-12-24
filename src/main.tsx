@@ -7,6 +7,7 @@ import { setupTheme } from './app/theme.js'
 import { ensureKatex } from './services/markdown/katex.js'
 import { initBrowserToken } from './services/browserToken.js'
 import { useSettings } from './services/settings.js'
+import './services/genui/limits.js'
 import './app/theme.css'
 import './app/global.css'
 
