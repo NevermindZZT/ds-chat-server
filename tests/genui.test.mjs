@@ -6,6 +6,7 @@ import path from 'node:path'
 import { GENUI_SYSTEM_PROMPT } from '../server/genui-prompt.js'
 import { prepareGenuiRequestBody, stripClosedGenuiFences } from '../server/genui.js'
 import { GENUI_MAX_CODE } from '../shared/genui-limits.js'
+import { repairGenuiInputReferences } from '../shared/genui-repair.js'
 import {
   isGenuiFenceLanguage,
   normalizeGenuiFenceLanguage,
@@ -29,6 +30,7 @@ test('GenUI prompt is fence-only, has no tool examples, and matches native limit
   assert.match(GENUI_SYSTEM_PROMPT, /grid \{items, cols\?: 1-12/)
   assert.match(GENUI_SYSTEM_PROMPT, /60 points per series and 8 series/)
   assert.ok(GENUI_SYSTEM_PROMPT.includes(`code/svg/visual HTML ${GENUI_MAX_CODE} characters`))
+  assert.match(GENUI_SYSTEM_PROMPT, /never put a slider\/input\/select\/textarea id directly in \{\{\.\.\.\}\}/)
   assert.match(GENUI_SYSTEM_PROMPT, /Do not call|Never call/)
   assert.equal(/\bpanel\b/i.test(GENUI_SYSTEM_PROMPT), false)
   assert.equal(/\bappend\b/i.test(GENUI_SYSTEM_PROMPT), false)
@@ -93,6 +95,29 @@ test('prepareGenuiRequestBody only transforms assistant text history', () => {
   assert.ok(!prepared.messages[0].content[0].text.includes('dsh-ui'))
   assert.equal(prepared.messages[1], body.messages[1])
   assert.equal(prepareGenuiRequestBody(body, false), body)
+})
+
+test('input control references in computed placeholders are repaired with a computed alias', () => {
+  const raw = JSON.stringify({
+    computed: [{ id: 'total', expr: '59 + 129 + 38' }],
+    items: [
+      { type: 'slider', id: 'days', label: '天数', min: 1, max: 10, value: 3 },
+      { type: 'callout', content: '预估总花费 **{{total}}**，当前为 **{{days}}** 天' },
+      { type: 'chart', kind: 'donut', data: [{ label: 'A', value: { $computed: 'days' } }] },
+    ],
+  })
+  const repaired = repairGenuiInputReferences(raw)
+  assert.ok(repaired)
+  const spec = JSON.parse(repaired)
+  assert.equal(spec.computed.length, 2)
+  const alias = spec.computed[1]
+  assert.equal(alias.expr, 'days')
+  assert.ok(spec.items[1].content.includes(`{{${alias.id}}}`))
+  assert.ok(!spec.items[1].content.includes('{{days}}'))
+  assert.deepEqual(spec.items[2].data[0].value, { $computed: alias.id })
+  assert.equal(repairGenuiInputReferences(raw), repaired)
+  assert.equal(repairGenuiInputReferences('{"items":[]}'), null)
+  assert.equal(repairGenuiInputReferences('not json'), null)
 })
 
 test('running tool activity updates in place and settles on abort', () => {

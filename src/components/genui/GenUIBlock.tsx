@@ -8,6 +8,7 @@ import { resolveFenceSpec } from '@genui-fence-resolve'
 import { useSettings } from '../../services/settings.js'
 import { CodeBlock } from '../markdown/CodeBlock.js'
 import { useGenuiHost } from './GenuiHostContext.js'
+import { repairGenuiInputReferences } from '../../../shared/genui-repair.js'
 import styles from './GenuiMount.module.css'
 
 const hashString = (value: string): string => {
@@ -34,7 +35,17 @@ export const GenUIBlock = memo(function GenUIBlock({
   const host = useGenuiHost()
   const active = enabled && !host.disabled
   const spec = useMemo(
-    () => (active ? resolveFenceSpec(source, { settled: !loading }) : null),
+    () => {
+      if (!active) {
+        return null
+      }
+      const direct = resolveFenceSpec(source, { settled: !loading })
+      if (direct !== null || loading) {
+        return direct
+      }
+      const repaired = repairGenuiInputReferences(source)
+      return repaired === null ? null : resolveFenceSpec(repaired, { settled: true })
+    },
     [active, source, loading]
   )
   if (!active || spec === null) {
